@@ -116,6 +116,8 @@ export class BranchDropdown extends React.Component<IBranchDropdownProps> {
         onCheckoutInNewWorktree={this.onCheckoutInNewWorktree}
         onCheckoutPRInNewWorktree={this.onCheckoutPRInNewWorktree}
         underlineLinks={this.props.underlineLinks}
+        worktrees={repositoryState.worktrees}
+        isFetching={repositoryState.isPushPullFetchInProgress}
       />
     )
   }

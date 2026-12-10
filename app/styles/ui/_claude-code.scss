@@ -68,6 +68,7 @@ $claude-code-header-height: 34px;
     }
 
     .claude-code-tab {
+      position: relative;
       display: flex;
       flex-shrink: 0;
       align-items: center;
@@ -81,6 +82,32 @@ $claude-code-header-height: 34px;
 
       &:first-child {
         border-left: var(--base-border);
+      }
+
+      // The tab being dragged to a new place
+      &.dragged {
+        opacity: 0.5;
+      }
+
+      // A line where the dragged tab would land
+      &.drop-before::before,
+      &.drop-after::after {
+        content: '';
+        position: absolute;
+        top: 4px;
+        bottom: 4px;
+        width: 2px;
+        border-radius: 1px;
+        background: #d97757;
+        pointer-events: none;
+      }
+
+      &.drop-before::before {
+        left: -1px;
+      }
+
+      &.drop-after::after {
+        right: -1px;
       }
 
       &:hover {

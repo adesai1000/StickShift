@@ -22,7 +22,11 @@ export class WorktreeListItem extends React.Component<IWorktreeListItemProps> {
   public render() {
     const { worktree, isCurrentWorktree, matches } = this.props
     const name = getWorktreeDisplayName(worktree)
-    const description = getWorktreeDescription(worktree)
+    // Git still lists a worktree whose folder was deleted outside the app,
+    // until a refresh has it forget the worktree
+    const description = worktree.isPrunable
+      ? 'Folder deleted'
+      : getWorktreeDescription(worktree)
     const icon = isCurrentWorktree ? octicons.check : octicons.fileDirectory
     const className = classNames('worktrees-list-item', {
       'current-worktree': isCurrentWorktree,

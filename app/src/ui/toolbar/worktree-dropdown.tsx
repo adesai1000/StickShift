@@ -25,16 +25,41 @@ interface IWorktreeDropdownProps {
 
 interface IWorktreeDropdownState {
   readonly filterText: string
+
+  /** Whether the refresh button's prune and reload are under way */
+  readonly isRefreshing: boolean
 }
 
 export class WorktreeDropdown extends React.Component<
   IWorktreeDropdownProps,
   IWorktreeDropdownState
 > {
+  private isUnmounted = false
+
   public constructor(props: IWorktreeDropdownProps) {
     super(props)
     this.state = {
       filterText: '',
+      isRefreshing: false,
+    }
+  }
+
+  public componentWillUnmount() {
+    this.isUnmounted = true
+  }
+
+  /**
+   * Reloads the worktrees, and has Git forget the ones whose folders were
+   * deleted outside the app, such as in Finder
+   */
+  private onRefresh = async () => {
+    this.setState({ isRefreshing: true })
+    try {
+      await this.props.dispatcher.refreshWorktreeList(this.props.repository)
+    } finally {
+      if (!this.isUnmounted) {
+        this.setState({ isRefreshing: false })
+      }
     }
   }
 
@@ -126,6 +151,8 @@ export class WorktreeDropdown extends React.Component<
         canCreateNewWorktree={true}
         onCreateNewWorktree={this.onCreateNewWorktree}
         onWorktreeContextMenu={this.onWorktreeContextMenu}
+        onRefresh={this.onRefresh}
+        isRefreshing={this.state.isRefreshing}
       />
     )
   }

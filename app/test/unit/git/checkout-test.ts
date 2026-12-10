@@ -33,6 +33,7 @@ describe('git/checkout', () => {
       upstreamRemoteName: null,
       isDesktopForkRemoteBranch: false,
       ref: '',
+      isUpstreamGone: false,
     }
 
     await assert.rejects(

@@ -14,6 +14,9 @@ import {
 interface IScriptsPreferencesProps {
   readonly toolbarButtonVisible: boolean
   readonly onToolbarButtonVisibleChanged: (visible: boolean) => void
+  /** Whether the Run command button shows in the toolbar */
+  readonly commandButtonVisible: boolean
+  readonly onCommandButtonVisibleChanged: (visible: boolean) => void
   readonly alwaysConfirm: boolean
   readonly onAlwaysConfirmChanged: (confirm: boolean) => void
   readonly preferredPackageManager: PackageManager | undefined
@@ -37,6 +40,12 @@ export class Scripts extends React.Component<IScriptsPreferencesProps> {
     event: React.FormEvent<HTMLInputElement>
   ) => {
     this.props.onToolbarButtonVisibleChanged(event.currentTarget.checked)
+  }
+
+  private onCommandButtonVisibleChanged = (
+    event: React.FormEvent<HTMLInputElement>
+  ) => {
+    this.props.onCommandButtonVisibleChanged(event.currentTarget.checked)
   }
 
   private onAlwaysConfirmChanged = (
@@ -82,6 +91,15 @@ export class Scripts extends React.Component<IScriptsPreferencesProps> {
                 : CheckboxValue.Off
             }
             onChange={this.onToolbarButtonVisibleChanged}
+          />
+          <Checkbox
+            label="Show the Run command button in the toolbar"
+            value={
+              this.props.commandButtonVisible
+                ? CheckboxValue.On
+                : CheckboxValue.Off
+            }
+            onChange={this.onCommandButtonVisibleChanged}
           />
           <Checkbox
             label="Always ask for confirmation before running a script"

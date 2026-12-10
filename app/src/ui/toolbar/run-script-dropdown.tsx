@@ -24,7 +24,7 @@ import { RelativeTime } from '../relative-time'
 interface IRunScriptDropdownProps {
   readonly dispatcher: Dispatcher
   readonly repository: Repository
-  /** Runs for this repository, newest first. */
+  /** Script runs for this repository, newest first. */
   readonly runs: ReadonlyArray<IScriptRun>
   readonly isOpen: boolean
   readonly onDropDownStateChanged: (state: DropdownState) => void
@@ -205,7 +205,13 @@ export class RunScriptDropdown extends React.Component<
   }
 
   private onStop = () => {
-    this.props.dispatcher.stopRepositoryScript(this.props.repository)
+    const running = this.runningRun
+    if (running !== undefined) {
+      this.props.dispatcher.stopRepositoryScript(
+        this.props.repository,
+        running.id
+      )
+    }
   }
 
   private onOpenRun = (run: IScriptRun) => {

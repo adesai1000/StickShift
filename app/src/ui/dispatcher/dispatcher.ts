@@ -1070,28 +1070,58 @@ export class Dispatcher {
   }
 
   /**
-   * Delete a worktree. If the worktree being deleted is the currently selected
-   * one, the repository is switched to the main worktree first.
+   * Delete a worktree and its folder. If the worktree being deleted is the
+   * currently selected one, the repository is switched to the main worktree
+   * first.
+   *
+   * @param discardChanges Whether the user agreed to lose the worktree's
+   *                       uncommitted files. Without it, a worktree that
+   *                       has some asks first.
    */
   public async deleteWorktree(
     repository: Repository,
     worktreePath: string,
-    force?: boolean
+    discardChanges: boolean
   ): Promise<void> {
     await this.appStore
-      ._deleteWorktree(repository, worktreePath, force)
+      ._deleteWorktree(repository, worktreePath, discardChanges)
       .catch(e => this.postError(e))
   }
 
   /**
-   * Request deletion of a worktree, showing a confirmation dialog if the
-   * user's preferences require it.
+   * Request deletion of a worktree, asking first when the user's preferences
+   * require it, the worktree has uncommitted files, or Git has it locked.
    */
   public requestDeleteWorktree(
     repository: Repository,
     worktreePath: string
-  ): void {
-    this.appStore._requestDeleteWorktree(repository, worktreePath)
+  ): Promise<void> {
+    return this.appStore
+      ._requestDeleteWorktree(repository, worktreePath)
+      .catch(e => this.postError(e))
+  }
+
+  /**
+   * Deletes local branches whose remote branch was deleted, such as after
+   * their pull requests merged.
+   */
+  public deleteBranchesDeletedOnRemote(
+    repository: Repository,
+    branchNames: ReadonlyArray<string>
+  ): Promise<void> {
+    return this.appStore
+      ._deleteBranchesDeletedOnRemote(repository, branchNames)
+      .catch(e => this.postError(e))
+  }
+
+  /**
+   * Has Git forget the worktrees whose folders were deleted outside the app,
+   * such as in Finder, and reloads the list of worktrees.
+   */
+  public refreshWorktreeList(repository: Repository): Promise<void> {
+    return this.appStore
+      ._refreshWorktreeList(repository)
+      .catch(e => this.postError(e))
   }
 
   /**
@@ -1152,8 +1182,20 @@ export class Dispatcher {
   }
 
   /** Stop the script currently running for the repository, if any. */
-  public stopRepositoryScript(repository: Repository) {
-    return this.appStore._stopRepositoryScript(repository)
+  public stopRepositoryScript(repository: Repository, runId: number) {
+    return this.appStore._stopRepositoryScript(repository, runId)
+  }
+
+  /**
+   * Runs a command the user typed in the repository's folder, which for a
+   * worktree is the worktree's own folder, in the background
+   */
+  public runRepositoryCommand(
+    repository: Repository,
+    command: string,
+    options?: { readonly showOutput?: boolean }
+  ) {
+    return this.appStore._runRepositoryCommand(repository, command, options)
   }
 
   /** Forget the finished script runs for the repository. */

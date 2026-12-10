@@ -15,6 +15,8 @@ import { findClaudeCodeFolders } from '../../lib/claude-code/claude-code-convers
 import {
   getClaudeCodeConfigDirectory,
   getClaudeCodeWorkingDirectory,
+  maximumClaudeCodePanelWidthFraction,
+  minimumClaudeCodePanelWidth,
 } from '../../lib/claude-code/claude-code-settings'
 import {
   ClaudeCodeSession,
@@ -22,10 +24,6 @@ import {
   IClaudeCodeSessionOptions,
   getClaudeCodeSessions,
 } from './claude-code-session'
-
-/** The narrowest and widest the panel can be dragged to */
-const minimumWidth = 320
-const maximumWidthFraction = 0.75
 
 interface IClaudeCodePanelProps {
   /**
@@ -40,30 +38,70 @@ interface IClaudeCodePanelProps {
   readonly onOpenSettings: () => void
 }
 
+/** The data type of a tab being dragged, so the tabs can tell it apart */
+const sessionDragType = 'application/x-stickshift-claude-code-session'
+
+interface IClaudeCodePanelState {
+  /** The session whose tab is being dragged to a new place, if any */
+  readonly draggedSession: ClaudeCodeSession | null
+
+  /**
+   * Where the dragged tab would land: in front of the tab at this index, or
+   * at the end when it's the number of tabs. Null while the drag isn't over
+   * the tabs.
+   */
+  readonly dropIndex: number | null
+}
+
 interface IClaudeCodeSessionTabProps {
   readonly session: ClaudeCodeSession
   readonly isActive: boolean
 
+  /** Whether this is the tab being dragged */
+  readonly isDragged: boolean
+
+  /**
+   * Where to draw the line that shows where the dragged tab would land: in
+   * front of this tab, after it (only for the last tab), or not at all
+   */
+  readonly dropMarker: 'before' | 'after' | null
+
   readonly onSelect: (session: ClaudeCodeSession) => void
   readonly onClose: (session: ClaudeCodeSession) => void
+  readonly onDragStart: (
+    session: ClaudeCodeSession,
+    event: React.DragEvent<HTMLDivElement>
+  ) => void
+  readonly onDragEnd: () => void
 }
 
-/** A tab for one Claude Code session, named after its conversation */
+/**
+ * A tab for one Claude Code session, named after its conversation. Drag it
+ * to move it among the other tabs.
+ */
 class ClaudeCodeSessionTab extends React.Component<IClaudeCodeSessionTabProps> {
   public render() {
-    const { session, isActive } = this.props
+    const { session, isActive, isDragged, dropMarker } = this.props
     const isRunning = session.status.kind === 'running'
     const folder = Path.basename(session.cwd)
 
     return (
       <div
-        className={classNames('claude-code-tab', { active: isActive })}
+        className={classNames('claude-code-tab', {
+          active: isActive,
+          dragged: isDragged,
+          'drop-before': dropMarker === 'before',
+          'drop-after': dropMarker === 'after',
+        })}
         role="tab"
         aria-selected={isActive}
         tabIndex={isActive ? 0 : -1}
+        draggable={true}
         onClick={this.onClick}
         onKeyDown={this.onKeyDown}
         onAuxClick={this.onAuxClick}
+        onDragStart={this.onDragStart}
+        onDragEnd={this.props.onDragEnd}
       >
         <span
           className={classNames('claude-code-tab-status', {
@@ -108,6 +146,10 @@ class ClaudeCodeSessionTab extends React.Component<IClaudeCodeSessionTabProps> {
     event.stopPropagation()
     this.props.onClose(this.props.session)
   }
+
+  private onDragStart = (event: React.DragEvent<HTMLDivElement>) => {
+    this.props.onDragStart(this.props.session, event)
+  }
 }
 
 /**
@@ -117,8 +159,12 @@ class ClaudeCodeSessionTab extends React.Component<IClaudeCodeSessionTabProps> {
  * when another repository is selected, and keep running while the panel is
  * hidden.
  */
-export class ClaudeCodePanel extends React.Component<IClaudeCodePanelProps> {
+export class ClaudeCodePanel extends React.Component<
+  IClaudeCodePanelProps,
+  IClaudeCodePanelState
+> {
   private readonly hostRef = React.createRef<HTMLDivElement>()
+  private readonly tabsRef = React.createRef<HTMLDivElement>()
   private readonly sessions: ClaudeCodeSessions
   private subscription: Disposable | null = null
   private resizeObserver: ResizeObserver | null = null
@@ -129,6 +175,7 @@ export class ClaudeCodePanel extends React.Component<IClaudeCodePanelProps> {
   public constructor(props: IClaudeCodePanelProps) {
     super(props)
     this.sessions = getClaudeCodeSessions()
+    this.state = { draggedSession: null, dropIndex: null }
   }
 
   public componentDidMount() {
@@ -138,6 +185,17 @@ export class ClaudeCodePanel extends React.Component<IClaudeCodePanelProps> {
     if (host !== null) {
       this.resizeObserver = new ResizeObserver(() => this.attached?.fit())
       this.resizeObserver.observe(host)
+    }
+
+    // Listen on the tabs themselves rather than through React, so that a tab
+    // being dragged stops here. The app's own handlers further up treat
+    // anything dropped on the window as folders to add, and would turn the
+    // move into a copy.
+    const tabs = this.tabsRef.current
+    if (tabs !== null) {
+      tabs.addEventListener('dragover', this.onTabsDragOver)
+      tabs.addEventListener('dragleave', this.onTabsDragLeave)
+      tabs.addEventListener('drop', this.onTabsDrop)
     }
 
     if (this.sessions.sessions.length === 0) {
@@ -157,6 +215,13 @@ export class ClaudeCodePanel extends React.Component<IClaudeCodePanelProps> {
     this.attached = null
     document.removeEventListener('mousemove', this.onDragMove)
     document.removeEventListener('mouseup', this.onDragEnd)
+
+    const tabs = this.tabsRef.current
+    if (tabs !== null) {
+      tabs.removeEventListener('dragover', this.onTabsDragOver)
+      tabs.removeEventListener('dragleave', this.onTabsDragLeave)
+      tabs.removeEventListener('drop', this.onTabsDrop)
+    }
   }
 
   /** Moves the active session's terminal into the panel when it changes */
@@ -177,6 +242,9 @@ export class ClaudeCodePanel extends React.Component<IClaudeCodePanelProps> {
 
   public render() {
     const { active, sessions } = this.sessions
+    const { draggedSession } = this.state
+    const markerIndex = this.getDropMarkerIndex()
+    const lastIndex = sessions.length - 1
 
     return (
       <div id="claude-code-panel" style={{ width: this.props.width }}>
@@ -195,14 +263,25 @@ export class ClaudeCodePanel extends React.Component<IClaudeCodePanelProps> {
             className="claude-code-tabs"
             role="tablist"
             aria-label="Claude Code sessions"
+            ref={this.tabsRef}
           >
-            {sessions.map(session => (
+            {sessions.map((session, index) => (
               <ClaudeCodeSessionTab
                 key={session.number}
                 session={session}
                 isActive={session === active}
+                isDragged={session === draggedSession}
+                dropMarker={
+                  markerIndex === index
+                    ? 'before'
+                    : markerIndex === sessions.length && index === lastIndex
+                    ? 'after'
+                    : null
+                }
                 onSelect={this.onSelectSession}
                 onClose={this.onCloseSession}
+                onDragStart={this.onTabDragStart}
+                onDragEnd={this.onTabDragEnd}
               />
             ))}
           </div>
@@ -308,6 +387,100 @@ export class ClaudeCodePanel extends React.Component<IClaudeCodePanelProps> {
 
   private onCloseSession = (session: ClaudeCodeSession) => {
     this.sessions.close(session)
+  }
+
+  private onTabDragStart = (
+    session: ClaudeCodeSession,
+    event: React.DragEvent<HTMLDivElement>
+  ) => {
+    event.dataTransfer.effectAllowed = 'move'
+    event.dataTransfer.setData(sessionDragType, `${session.number}`)
+    this.setState({ draggedSession: session, dropIndex: null })
+  }
+
+  /** Called when a drag ends, whether it dropped on the tabs or not */
+  private onTabDragEnd = () => {
+    this.setState({ draggedSession: null, dropIndex: null })
+  }
+
+  private onTabsDragOver = (event: DragEvent) => {
+    if (this.state.draggedSession === null || event.dataTransfer === null) {
+      return
+    }
+
+    event.preventDefault()
+    event.stopPropagation()
+    event.dataTransfer.dropEffect = 'move'
+
+    const dropIndex = this.getDropIndex(event.clientX)
+    if (dropIndex !== this.state.dropIndex) {
+      this.setState({ dropIndex })
+    }
+  }
+
+  private onTabsDragLeave = (event: DragEvent) => {
+    const tabs = this.tabsRef.current
+    if (this.state.dropIndex === null || tabs === null) {
+      return
+    }
+
+    // Moving between tabs also fires this, so only clear the line once the
+    // pointer has left the row of tabs
+    const { left, right, top, bottom } = tabs.getBoundingClientRect()
+    const { clientX: x, clientY: y } = event
+    if (x < left || x >= right || y < top || y >= bottom) {
+      this.setState({ dropIndex: null })
+    }
+  }
+
+  private onTabsDrop = (event: DragEvent) => {
+    const { draggedSession, dropIndex } = this.state
+    if (draggedSession === null) {
+      return
+    }
+
+    event.preventDefault()
+    event.stopPropagation()
+
+    if (dropIndex !== null) {
+      this.sessions.move(draggedSession, dropIndex)
+    }
+    this.setState({ draggedSession: null, dropIndex: null })
+  }
+
+  /**
+   * The index of the first tab whose middle is right of the pointer, which
+   * is where a dragged tab lands, or the number of tabs when there's none
+   */
+  private getDropIndex(clientX: number) {
+    const tabs = this.tabsRef.current
+    const elements =
+      tabs === null
+        ? []
+        : Array.from(tabs.querySelectorAll<HTMLElement>('.claude-code-tab'))
+
+    const index = elements.findIndex(element => {
+      const { left, width } = element.getBoundingClientRect()
+      return clientX < left + width / 2
+    })
+
+    return index === -1 ? elements.length : index
+  }
+
+  /**
+   * Where to draw the line for the dragged tab, or null when it would stay
+   * where it is
+   */
+  private getDropMarkerIndex() {
+    const { draggedSession, dropIndex } = this.state
+    if (draggedSession === null || dropIndex === null) {
+      return null
+    }
+
+    const from = this.sessions.sessions.indexOf(draggedSession)
+    return from === -1 || dropIndex === from || dropIndex === from + 1
+      ? null
+      : dropIndex
   }
 
   private onNewSession = () => {
@@ -439,11 +612,13 @@ export class ClaudeCodePanel extends React.Component<IClaudeCodePanelProps> {
   /** The panel sits on the right, so dragging left makes it wider */
   private onDragMove = (event: MouseEvent) => {
     const maximumWidth = Math.max(
-      minimumWidth,
-      window.innerWidth * maximumWidthFraction
+      minimumClaudeCodePanelWidth,
+      window.innerWidth * maximumClaudeCodePanelWidthFraction
     )
     const width = this.dragStartWidth + this.dragStartX - event.clientX
-    this.props.onWidthChanged(clamp(width, minimumWidth, maximumWidth))
+    this.props.onWidthChanged(
+      clamp(width, minimumClaudeCodePanelWidth, maximumWidth)
+    )
   }
 
   private onDragEnd = () => {

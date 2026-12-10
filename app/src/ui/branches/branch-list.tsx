@@ -29,6 +29,8 @@ import memoizeOne from 'memoize-one'
 import { getAuthors } from '../../lib/git/log'
 import { Repository } from '../../models/repository'
 import { formatDate } from '../../lib/format-date'
+import { RefreshButton } from '../lib/refresh-button'
+import { getRemoteDisplayName } from '../../lib/branches/branches-deleted-on-remote'
 
 const RowHeight = 30
 
@@ -140,6 +142,15 @@ interface IBranchListProps {
 
   /** Optional: Callback to checkout a branch in a new worktree */
   readonly onCheckoutInNewWorktree?: (branch: Branch) => void
+
+  /**
+   * Called to reload the branches and fetch the remote's. Shows a refresh
+   * button next to the filter when given.
+   */
+  readonly onRefresh?: () => void
+
+  /** Whether the branches are being refreshed */
+  readonly isRefreshing?: boolean
 }
 
 interface IBranchListState {
@@ -430,11 +441,28 @@ export class BranchList extends React.Component<
   }
 
   private onRenderNewButton = () => {
-    return this.props.canCreateNewBranch ? (
-      <Button className="new-branch-button" onClick={this.onCreateNewBranch}>
-        {__DARWIN__ ? 'New Branch' : 'New branch'}
-      </Button>
-    ) : null
+    const { onRefresh, isRefreshing, repository } = this.props
+    const remote = getRemoteDisplayName(repository, null)
+
+    return (
+      <>
+        {onRefresh !== undefined && (
+          <RefreshButton
+            tooltip={`Refresh branches from ${remote}`}
+            isRefreshing={isRefreshing === true}
+            onClick={onRefresh}
+          />
+        )}
+        {this.props.canCreateNewBranch ? (
+          <Button
+            className="new-branch-button"
+            onClick={this.onCreateNewBranch}
+          >
+            {__DARWIN__ ? 'New Branch' : 'New branch'}
+          </Button>
+        ) : null}
+      </>
+    )
   }
 
   private onItemClick = (item: IBranchListItem, source: ClickSource) => {

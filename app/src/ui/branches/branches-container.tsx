@@ -40,6 +40,13 @@ import {
 import { PullRequestQuickView } from '../pull-request-quick-view'
 import { Emoji } from '../../lib/emoji'
 import classNames from 'classnames'
+import memoizeOne from 'memoize-one'
+import { WorktreeEntry } from '../../models/worktree'
+import { FetchType } from '../../models/fetch'
+import {
+  getBranchesDeletedOnRemote,
+  getRemoteDisplayName,
+} from '../../lib/branches/branches-deleted-on-remote'
 
 interface IBranchesContainerProps {
   readonly dispatcher: Dispatcher
@@ -67,6 +74,15 @@ interface IBranchesContainerProps {
   readonly emoji: Map<string, Emoji>
 
   readonly underlineLinks: boolean
+
+  /**
+   * The repository's worktrees, so that cleaning up branches deleted on the
+   * remote leaves alone the ones a worktree has checked out
+   */
+  readonly worktrees: ReadonlyArray<WorktreeEntry>
+
+  /** Whether a fetch, pull, or push is under way */
+  readonly isFetching: boolean
 }
 
 interface IBranchesContainerState {
@@ -83,6 +99,9 @@ interface IBranchesContainerState {
     pr: PullRequest
     prListItemTop: number
   } | null
+
+  /** Whether the refresh button's reload and fetch are under way */
+  readonly isRefreshing: boolean
 }
 
 /** The unified Branches and Pull Requests component. */
@@ -105,6 +124,9 @@ export class BranchesContainer extends React.Component<
   }
 
   private pullRequestQuickViewTimerId: number | null = null
+  private isUnmounted = false
+
+  private getBranchesDeletedOnRemote = memoizeOne(getBranchesDeletedOnRemote)
 
   public constructor(props: IBranchesContainerProps) {
     super(props)
@@ -115,10 +137,12 @@ export class BranchesContainer extends React.Component<
       currentPullRequest: props.currentPullRequest,
       branchFilterText: '',
       pullRequestBeingViewed: null,
+      isRefreshing: false,
     }
   }
 
   public componentWillUnmount = () => {
+    this.isUnmounted = true
     this.clearPullRequestQuickViewTimer()
   }
 
@@ -130,6 +154,7 @@ export class BranchesContainer extends React.Component<
       <div className={classes}>
         {this.renderTabBar()}
         {this.renderSelectedTab()}
+        {this.renderCleanUpRow()}
         {this.renderMergeButtonRow()}
         {this.renderPullRequestQuickView()}
       </div>
@@ -168,6 +193,85 @@ export class BranchesContainer extends React.Component<
       pullRequestBeingViewed: null,
     })
     this.clearPullRequestQuickViewTimer()
+  }
+
+  /** The local branches deleted on the remote that can be cleaned up */
+  private get branchesDeletedOnRemote() {
+    return this.getBranchesDeletedOnRemote(
+      this.props.allBranches,
+      this.props.currentBranch,
+      this.props.worktrees
+    )
+  }
+
+  /** What to call the repository's remote, such as "GitHub" */
+  private get remoteDisplayName() {
+    return getRemoteDisplayName(
+      this.props.repository,
+      this.branchesDeletedOnRemote[0] ?? null
+    )
+  }
+
+  /**
+   * A button to delete, all at once, the local branches whose remote branch
+   * was deleted, such as after their pull requests merged
+   */
+  private renderCleanUpRow() {
+    const count = this.branchesDeletedOnRemote.length
+    if (this.effectiveTab !== BranchesTab.Branches || count === 0) {
+      return null
+    }
+
+    const remote = this.remoteDisplayName
+    const label = __DARWIN__
+      ? `Clean Up ${count} ${
+          count === 1 ? 'Branch' : 'Branches'
+        } Deleted on ${remote}…`
+      : `Clean up ${count} ${
+          count === 1 ? 'branch' : 'branches'
+        } deleted on ${remote}…`
+
+    return (
+      <Row className="clean-up-branches-row">
+        <Button
+          className="clean-up-branches-button"
+          onClick={this.onCleanUpBranches}
+        >
+          <Octicon className="icon" symbol={octicons.trash} />
+          {label}
+        </Button>
+      </Row>
+    )
+  }
+
+  private onCleanUpBranches = () => {
+    const { dispatcher, repository } = this.props
+    dispatcher.closeFoldout(FoldoutType.Branch)
+    dispatcher.showPopup({
+      type: PopupType.CleanUpBranches,
+      repository,
+      branches: this.branchesDeletedOnRemote,
+      remoteDisplayName: this.remoteDisplayName,
+    })
+  }
+
+  /**
+   * Reloads the branches right away, which shows ones made outside the app,
+   * such as by Claude Code, then fetches the remote's, which also drops the
+   * ones deleted there
+   */
+  private onRefreshBranches = async () => {
+    const { dispatcher, repository } = this.props
+
+    this.setState({ isRefreshing: true })
+    try {
+      await dispatcher.refreshRepository(repository)
+      await dispatcher.fetch(repository, FetchType.UserInitiatedTask)
+    } finally {
+      if (!this.isUnmounted) {
+        this.setState({ isRefreshing: false })
+      }
+    }
   }
 
   private renderMergeButtonRow() {
@@ -257,7 +361,8 @@ export class BranchesContainer extends React.Component<
       this.props.currentBranch,
       authorDate,
       this.onDropOntoBranch,
-      this.onDropOntoCurrentBranch
+      this.onDropOntoCurrentBranch,
+      getRemoteDisplayName(this.props.repository, item.branch)
     )
   }
 
@@ -320,6 +425,8 @@ export class BranchesContainer extends React.Component<
                 ? this.props.onCheckoutInNewWorktree
                 : undefined
             }
+            onRefresh={this.onRefreshBranches}
+            isRefreshing={this.state.isRefreshing || this.props.isFetching}
           />
         )
       case BranchesTab.PullRequests: {

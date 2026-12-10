@@ -52,13 +52,18 @@ export class Branch {
    * @param tip Basic information (sha and author) of the latest commit on the branch.
    * @param type The type of branch, e.g., local or remote.
    * @param ref The canonical ref of the branch
+   * @param isUpstreamGone Whether the branch's upstream no longer exists on
+   *                       its remote, such as after its pull request merged
+   *                       and the remote branch was deleted. Only known for
+   *                       local branches loaded with `getBranches`.
    */
   public constructor(
     public readonly name: string,
     public readonly upstream: string | null,
     public readonly tip: IBranchTip,
     public readonly type: BranchType,
-    public readonly ref: string
+    public readonly ref: string,
+    public readonly isUpstreamGone: boolean = false
   ) {}
 
   /** The name of the upstream's remote. */

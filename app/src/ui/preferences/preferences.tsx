@@ -70,6 +70,7 @@ import {
   getPreferredPackageManager,
   getRepositoryScriptsConfig,
   getScriptsToolbarButtonVisible,
+  getCommandToolbarButtonVisible,
   IRepositoryScripts,
   IRepositoryScriptsConfig,
   PackageManager,
@@ -77,6 +78,7 @@ import {
   setPreferredPackageManager,
   setRepositoryScriptsConfig,
   setScriptsToolbarButtonVisible,
+  setCommandToolbarButtonVisible,
 } from '../../lib/scripts/repository-scripts'
 import { Notifications } from './notifications'
 import { Accessibility } from './accessibility'
@@ -222,6 +224,7 @@ interface IPreferencesState {
   readonly expandWholeFileByDefault: boolean
 
   readonly scriptsToolbarButtonVisible: boolean
+  readonly commandToolbarButtonVisible: boolean
   readonly claudeCodeToolbarButtonVisible: boolean
   readonly claudeCodeExecutable: string | null
   readonly claudeCodeConfigDirectory: string | null
@@ -324,6 +327,7 @@ export class Preferences extends React.Component<
       alwaysShowWorktreeList: this.props.alwaysShowWorktreeList,
       expandWholeFileByDefault: this.props.expandWholeFileByDefault,
       scriptsToolbarButtonVisible: getScriptsToolbarButtonVisible(),
+      commandToolbarButtonVisible: getCommandToolbarButtonVisible(),
       claudeCodeToolbarButtonVisible: getClaudeCodeToolbarButtonVisible(),
       claudeCodeExecutable: getClaudeCodeExecutable(),
       claudeCodeConfigDirectory: getClaudeCodeConfigDirectory(),
@@ -869,6 +873,10 @@ export class Preferences extends React.Component<
             onToolbarButtonVisibleChanged={
               this.onScriptsToolbarButtonVisibleChanged
             }
+            commandButtonVisible={this.state.commandToolbarButtonVisible}
+            onCommandButtonVisibleChanged={
+              this.onCommandToolbarButtonVisibleChanged
+            }
             alwaysConfirm={this.state.scriptsAlwaysConfirm}
             onAlwaysConfirmChanged={this.onScriptsAlwaysConfirmChanged}
             preferredPackageManager={this.state.scriptsPreferredPackageManager}
@@ -1234,6 +1242,10 @@ export class Preferences extends React.Component<
     this.setState({ scriptsToolbarButtonVisible: visible })
   }
 
+  private onCommandToolbarButtonVisibleChanged = (visible: boolean) => {
+    this.setState({ commandToolbarButtonVisible: visible })
+  }
+
   private onScriptsAlwaysConfirmChanged = (confirm: boolean) => {
     this.setState({ scriptsAlwaysConfirm: confirm })
   }
@@ -1439,6 +1451,7 @@ export class Preferences extends React.Component<
     setBranchSortOrder(this.state.branchSortOrder)
 
     setScriptsToolbarButtonVisible(this.state.scriptsToolbarButtonVisible)
+    setCommandToolbarButtonVisible(this.state.commandToolbarButtonVisible)
     setClaudeCodeToolbarButtonVisible(this.state.claudeCodeToolbarButtonVisible)
     setClaudeCodeExecutable(this.state.claudeCodeExecutable)
     setClaudeCodeConfigDirectory(this.state.claudeCodeConfigDirectory)

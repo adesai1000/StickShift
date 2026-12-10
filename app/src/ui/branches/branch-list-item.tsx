@@ -31,6 +31,12 @@ interface IBranchListItemProps {
 
   /** When a drag element has landed on the current branch */
   readonly onDropOntoCurrentBranch?: () => void
+
+  /**
+   * Where the branch's remote branch was deleted, such as "GitHub", for a
+   * local branch whose remote branch is gone. Shows an icon that says so.
+   */
+  readonly deletedOn?: string
 }
 
 interface IBranchListItemState {
@@ -92,6 +98,23 @@ export class BranchListItem extends React.Component<
     }
   }
 
+  private renderDeletedOnRemote() {
+    const { deletedOn } = this.props
+    if (deletedOn === undefined) {
+      return null
+    }
+
+    return (
+      <TooltippedContent
+        className="deleted-on-remote"
+        tooltip={`Deleted on ${deletedOn}`}
+        tagName="span"
+      >
+        <Octicon symbol={octicons.cloudOffline} />
+      </TooltippedContent>
+    )
+  }
+
   public render() {
     const { authorDate, isCurrentBranch, name } = this.props
 
@@ -122,6 +145,7 @@ export class BranchListItem extends React.Component<
         >
           <HighlightText text={name} highlight={this.props.matches.title} />
         </TooltippedContent>
+        {this.renderDeletedOnRemote()}
         {authorDate &&
           (getPreferAbsoluteDates() ? (
             <span className="description">{formatDate(authorDate)}</span>

@@ -471,6 +471,7 @@ export enum FoldoutType {
   PushPull,
   Worktree,
   RunScript,
+  RunCommand,
 }
 
 export type AppMenuFoldout = {
@@ -496,6 +497,7 @@ export type Foldout =
   | { type: FoldoutType.PushPull }
   | { type: FoldoutType.Worktree }
   | { type: FoldoutType.RunScript }
+  | { type: FoldoutType.RunCommand }
 
 export enum RepositorySectionTab {
   Changes,

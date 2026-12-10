@@ -8,6 +8,7 @@ import { IFilterListGroup, IFilterListItem } from '../lib/filter-list'
 import { SectionFilterList } from '../lib/section-filter-list'
 import { WorktreeListItem } from './worktree-list-item'
 import { Button } from '../lib/button'
+import { RefreshButton } from '../lib/refresh-button'
 import { IMatches } from '../../lib/fuzzy-find'
 import { ClickSource } from '../lib/list'
 import memoizeOne from 'memoize-one'
@@ -36,6 +37,15 @@ interface IWorktreeListProps {
     worktree: WorktreeEntry,
     event: React.MouseEvent<HTMLDivElement>
   ) => void
+
+  /**
+   * Called to reload the worktrees and forget the ones whose folders were
+   * deleted. Shows a refresh button next to the filter when given.
+   */
+  readonly onRefresh?: () => void
+
+  /** Whether the worktrees are being refreshed */
+  readonly isRefreshing?: boolean
 }
 
 type WorktreeGroupIdentifier = 'main' | 'linked'
@@ -115,16 +125,24 @@ export class WorktreeList extends React.Component<IWorktreeListProps> {
   }
 
   private onRenderNewButton = () => {
-    if (!this.props.canCreateNewWorktree || !this.props.onCreateNewWorktree) {
-      return null
-    }
+    const { onRefresh, isRefreshing, canCreateNewWorktree } = this.props
+    const { onCreateNewWorktree } = this.props
+
     return (
-      <Button
-        className="new-worktree-button"
-        onClick={this.props.onCreateNewWorktree}
-      >
-        {__DARWIN__ ? 'New Worktree' : 'New worktree'}
-      </Button>
+      <>
+        {onRefresh !== undefined && (
+          <RefreshButton
+            tooltip="Refresh worktrees, and remove ones whose folder was deleted"
+            isRefreshing={isRefreshing === true}
+            onClick={onRefresh}
+          />
+        )}
+        {canCreateNewWorktree && onCreateNewWorktree !== undefined && (
+          <Button className="new-worktree-button" onClick={onCreateNewWorktree}>
+            {__DARWIN__ ? 'New Worktree' : 'New worktree'}
+          </Button>
+        )}
+      </>
     )
   }
 

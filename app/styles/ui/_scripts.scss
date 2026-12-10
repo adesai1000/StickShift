@@ -399,3 +399,147 @@
 .branches-container.resizable .tags-list {
   width: 100%;
 }
+
+// The Run command toolbar button, which runs a typed command, and its foldout
+
+// Only there so the foldout can find the button on screen; the toolbar lays
+// out the button itself
+.run-command-dropdown {
+  display: contents;
+}
+
+#desktop-app-toolbar .toolbar-dropdown.run-command-button {
+  width: 200px;
+}
+
+.run-command-foldout {
+  display: flex;
+  flex-direction: column;
+  max-height: 480px;
+
+  .run-command-form {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-half);
+    padding: var(--spacing);
+
+    .run-command-input {
+      flex: 1;
+      min-width: 0;
+
+      input {
+        font-family: var(--font-family-monospace);
+      }
+    }
+  }
+
+  .run-command-location {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-half);
+    padding: 0 var(--spacing) var(--spacing);
+    color: var(--text-secondary-color);
+    font-size: var(--font-size-sm);
+
+    > .octicon {
+      flex-shrink: 0;
+    }
+
+    span {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    strong {
+      color: var(--text-color);
+      font-weight: var(--font-weight-semibold);
+    }
+  }
+
+  .run-command-last-run {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-half);
+    margin: 0 var(--spacing) var(--spacing);
+    padding: var(--spacing-half) var(--spacing);
+    border: var(--base-border);
+    border-radius: var(--border-radius);
+    background: var(--box-alt-background-color);
+
+    > .octicon {
+      flex-shrink: 0;
+    }
+
+    &.succeeded > .octicon {
+      color: var(--dialog-information-color);
+    }
+
+    &.failed > .octicon {
+      color: var(--error-color);
+    }
+
+    .run-command-last-run-text {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+  }
+
+  .run-command-section-header {
+    padding: var(--spacing-half) var(--spacing);
+    border-top: var(--base-border);
+    color: var(--text-secondary-color);
+    font-size: var(--font-size-sm);
+    font-weight: var(--font-weight-semibold);
+  }
+
+  .run-command-recent {
+    list-style: none;
+    margin: 0;
+    padding: 0 0 var(--spacing-half);
+    overflow-y: auto;
+
+    .recent-command {
+      display: flex;
+      align-items: center;
+      padding-right: var(--spacing-half);
+
+      &:hover {
+        background: var(--box-selected-background-color);
+      }
+
+      .recent-command-text,
+      .recent-command-run {
+        border: none;
+        border-radius: 0;
+        background: transparent;
+        box-shadow: none;
+        height: auto;
+      }
+
+      .recent-command-text {
+        flex: 1;
+        min-width: 0;
+        padding: var(--spacing-half) var(--spacing);
+        text-align: left;
+
+        code {
+          display: block;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+          font-family: var(--font-family-monospace);
+        }
+      }
+
+      .recent-command-run {
+        flex-shrink: 0;
+        padding: var(--spacing-half);
+      }
+    }
+  }
+}

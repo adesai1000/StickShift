@@ -1,5 +1,5 @@
 import * as Path from 'path'
-import { writeFile } from 'fs/promises'
+import { rm, writeFile } from 'fs/promises'
 import {
   AccountsStore,
   CloningRepositoriesStore,
@@ -230,7 +230,9 @@ import {
   RepositoryType,
   listWorktrees,
   resolveMainWorktreePath,
-  removeWorktree,
+  deleteWorktree,
+  getWorktreeChanges,
+  pruneWorktrees,
   moveWorktree,
   getCommitRangeDiff,
   getCommitRangeChangedFiles,
@@ -383,7 +385,17 @@ import {
   setTextSize,
   clampTextSize,
 } from '../../ui/lib/text-size'
-import { ScriptRunner, ScriptRunStatus } from '../scripts/script-runner'
+import {
+  getScriptRunLabel,
+  ScriptRunner,
+  ScriptRunStatus,
+} from '../scripts/script-runner'
+import { addRecentCommand } from '../scripts/recent-commands'
+import {
+  loadWidthFraction,
+  saveWidthFraction,
+  widthFromFraction,
+} from '../proportional-width'
 import {
   diffWrapLinesDefault,
   getDiffWrapLines,
@@ -509,6 +521,13 @@ const sidebarWidthConfigKey: string = 'sidebar-width'
 
 const defaultCommitSummaryWidth: number = 250
 const commitSummaryWidthConfigKey: string = 'commit-summary-width'
+
+/**
+ * The sidebar's and the History file list's widths as a share of the
+ * window's, so the panes keep their proportions on a smaller or larger screen
+ */
+const sidebarWidthFractionKey = 'sidebar-width-fraction'
+const commitSummaryWidthFractionKey = 'commit-summary-width-fraction'
 
 const defaultStashedFilesWidth: number = 250
 const stashedFilesWidthConfigKey: string = 'stashed-files-width'
@@ -684,6 +703,9 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
   private sidebarWidth = constrain(defaultSidebarWidth)
   private commitSummaryWidth = constrain(defaultCommitSummaryWidth)
+  /** Shares of the window's width, 0 until loaded */
+  private sidebarWidthFraction = 0
+  private commitSummaryWidthFraction = 0
   private stashedFilesWidth = constrain(defaultStashedFilesWidth)
   private pullRequestFileListWidth = constrain(defaultPullRequestFileListWidth)
   private branchDropdownWidth = constrain(defaultBranchDropdownWidth)
@@ -2578,6 +2600,16 @@ export class AppStore extends TypedBaseStore<IAppState> {
     this.commitSummaryWidth = constrain(
       getNumber(commitSummaryWidthConfigKey, defaultCommitSummaryWidth)
     )
+    this.sidebarWidthFraction = loadWidthFraction(
+      sidebarWidthFractionKey,
+      this.sidebarWidth.value,
+      window.innerWidth
+    )
+    this.commitSummaryWidthFraction = loadWidthFraction(
+      commitSummaryWidthFractionKey,
+      this.commitSummaryWidth.value,
+      window.innerWidth
+    )
     this.stashedFilesWidth = constrain(
       getNumber(stashedFilesWidthConfigKey, defaultStashedFilesWidth)
     )
@@ -2854,6 +2886,25 @@ export class AppStore extends TypedBaseStore<IAppState> {
   }
 
   private updateResizableConstraints() {
+    // Size the sidebar and the History file list from their share of the
+    // window, so they keep their proportions when the window changes size,
+    // such as on another screen. The limits below still apply.
+    if (this.sidebarWidthFraction > 0) {
+      this.sidebarWidth = {
+        ...this.sidebarWidth,
+        value: widthFromFraction(this.sidebarWidthFraction, window.innerWidth),
+      }
+    }
+    if (this.commitSummaryWidthFraction > 0) {
+      this.commitSummaryWidth = {
+        ...this.commitSummaryWidth,
+        value: widthFromFraction(
+          this.commitSummaryWidthFraction,
+          window.innerWidth
+        ),
+      }
+    }
+
     const showWorktreeDropdown = this.isWorktreeDropdownVisible()
     const showRunScriptDropdown = this.isRunScriptDropdownVisible()
 
@@ -5330,6 +5381,47 @@ export class AppStore extends TypedBaseStore<IAppState> {
   }
 
   /**
+   * Deletes local branches whose remote branch was deleted, such as after
+   * their pull requests merged. Branches that can't be deleted are skipped,
+   * and named in one error at the end.
+   *
+   * This shouldn't be called directly. See 'Dispatcher'.
+   */
+  public async _deleteBranchesDeletedOnRemote(
+    repository: Repository,
+    branchNames: ReadonlyArray<string>
+  ): Promise<void> {
+    // A worktree whose folder was deleted outside the app still claims its
+    // branch, and Git won't delete a branch a worktree has checked out
+    await pruneWorktrees(repository.path).catch(e =>
+      log.error('Could not prune worktrees', e)
+    )
+
+    const failures = new Array<{ name: string; error: Error }>()
+    for (const name of branchNames) {
+      try {
+        await deleteLocalBranch(repository, name)
+        log.info(`Deleted the branch ${name}, which was deleted on its remote`)
+      } catch (error) {
+        failures.push({ name, error })
+      }
+    }
+
+    await this._refreshRepository(repository)
+
+    if (failures.length > 0) {
+      const names = failures.map(f => f.name).join(', ')
+      this.emitError(
+        new Error(
+          `StickShift couldn't delete ${
+            failures.length === 1 ? 'the branch' : 'these branches'
+          }: ${names}.\n\n${failures[0].error.message}`
+        )
+      )
+    }
+  }
+
+  /**
    * Deletes the local branch. If the parameter `includeUpstream` is true, the
    * upstream branch will be deleted also.
    */
@@ -6259,6 +6351,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
   public _setSidebarWidth(width: number): Promise<void> {
     this.sidebarWidth = { ...this.sidebarWidth, value: width }
     setNumber(sidebarWidthConfigKey, width)
+    this.sidebarWidthFraction = saveWidthFraction(
+      sidebarWidthFractionKey,
+      width,
+      window.innerWidth
+    )
     this.updateResizableConstraints()
     this.emitUpdate()
 
@@ -6268,6 +6365,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
   public _resetSidebarWidth(): Promise<void> {
     this.sidebarWidth = { ...this.sidebarWidth, value: defaultSidebarWidth }
     localStorage.removeItem(sidebarWidthConfigKey)
+    this.sidebarWidthFraction = saveWidthFraction(
+      sidebarWidthFractionKey,
+      defaultSidebarWidth,
+      window.innerWidth
+    )
     this.updateResizableConstraints()
     this.emitUpdate()
 
@@ -6354,30 +6456,87 @@ export class AppStore extends TypedBaseStore<IAppState> {
     return result.repository
   }
 
-  /** This shouldn't be called directly. See 'Dispatcher'. */
-  public _requestDeleteWorktree(
+  /**
+   * What deleting the worktree would override: the files it loses, and
+   * whether Git has the worktree locked.
+   */
+  private async getWorktreeDeletionRisks(
     repository: Repository,
     worktreePath: string
-  ): void {
-    if (this.confirmWorktreeRemoval) {
+  ) {
+    const [changes, worktrees] = await Promise.all([
+      getWorktreeChanges(worktreePath).catch(e => {
+        log.error(`Could not list the changes in '${worktreePath}'`, e)
+        return []
+      }),
+      listWorktrees(repository).catch(e => {
+        log.error('Could not list worktrees', e)
+        return []
+      }),
+    ])
+
+    const isLocked = worktrees.some(
+      wt => wt.path === worktreePath && wt.isLocked
+    )
+
+    return { changes, isLocked }
+  }
+
+  /** This shouldn't be called directly. See 'Dispatcher'. */
+  public async _requestDeleteWorktree(
+    repository: Repository,
+    worktreePath: string
+  ): Promise<void> {
+    const { changes, isLocked } = await this.getWorktreeDeletionRisks(
+      repository,
+      worktreePath
+    )
+
+    // Uncommitted files and locks always ask first, even when the plain
+    // question is turned off: the files exist nowhere else.
+    if (changes.length > 0 || isLocked || this.confirmWorktreeRemoval) {
       this._showPopup({
         type: PopupType.DeleteWorktree,
         repository,
         worktreePath,
+        changes,
+        isLocked,
       })
     } else {
-      this._deleteWorktree(repository, worktreePath).catch(e =>
-        this.emitError(e)
-      )
+      await this._deleteWorktree(repository, worktreePath, false)
     }
   }
 
-  /** This shouldn't be called directly. See 'Dispatcher'. */
+  /**
+   * Deletes a worktree and its folder. Unless `discardChanges` is set, this
+   * asks first when the worktree has uncommitted files, since they may have
+   * appeared after the user was asked.
+   *
+   * This shouldn't be called directly. See 'Dispatcher'.
+   */
   public async _deleteWorktree(
     repository: Repository,
     worktreePath: string,
-    force?: boolean
+    discardChanges: boolean
   ): Promise<void> {
+    if (!discardChanges) {
+      const risks = await this.getWorktreeDeletionRisks(
+        repository,
+        worktreePath
+      )
+
+      if (risks.changes.length > 0) {
+        this._closePopup(PopupType.DeleteWorktree)
+        this._showPopup({
+          type: PopupType.DeleteWorktree,
+          repository,
+          worktreePath,
+          ...risks,
+        })
+        return
+      }
+    }
+
     const isDeletingCurrentWorktree = repository.path === worktreePath
     let originalWorktree: WorktreeEntry | null = null
 
@@ -6399,7 +6558,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
     }
 
     try {
-      await removeWorktree(repository.path, worktreePath, force)
+      await deleteWorktree(
+        repository.path,
+        worktreePath,
+        this.moveWorktreeFolderAside
+      )
     } catch (e) {
       this._closePopup(PopupType.DeleteWorktree)
       this._closePopup(PopupType.DeleteWorktreeFailed)
@@ -6415,6 +6578,43 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
     await this._refreshWorktrees(repository)
     this.statsStore.increment('worktreeDeletedCount')
+  }
+
+  /**
+   * Moves the folder of a worktree that Git couldn't delete to the Trash. A
+   * move renames the folder, so it works even while a program still writes
+   * to it. Deletes the folder where there's no Trash to move it to.
+   */
+  private moveWorktreeFolderAside = async (path: string) => {
+    try {
+      await shell.moveItemToTrash(path)
+    } catch (e) {
+      log.warn(`Could not move '${path}' to the Trash, deleting it`, e)
+      await rm(path, { recursive: true, force: true, maxRetries: 5 })
+    }
+  }
+
+  /**
+   * Has Git forget the worktrees whose folders were deleted outside the app,
+   * such as in Finder, and reloads the list.
+   *
+   * This shouldn't be called directly. See 'Dispatcher'.
+   */
+  public async _refreshWorktreeList(repository: Repository): Promise<void> {
+    // When the selected worktree's own folder is gone, refreshing moves the
+    // repository to its main worktree first
+    if (!(await pathExists(repository.path))) {
+      await this._refreshRepository(repository)
+
+      const selected = this.selectedRepository
+      if (!(selected instanceof Repository) || selected.id !== repository.id) {
+        return
+      }
+      repository = selected
+    }
+
+    await pruneWorktrees(repository.path)
+    await this._refreshWorktrees(repository)
   }
 
   /** This shouldn't be called directly. See 'Dispatcher'. */
@@ -6519,6 +6719,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
   public _setCommitSummaryWidth(width: number): Promise<void> {
     this.commitSummaryWidth = { ...this.commitSummaryWidth, value: width }
     setNumber(commitSummaryWidthConfigKey, width)
+    this.commitSummaryWidthFraction = saveWidthFraction(
+      commitSummaryWidthFractionKey,
+      width,
+      window.innerWidth
+    )
     this.updateResizableConstraints()
     this.emitUpdate()
 
@@ -6531,6 +6736,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
       value: defaultCommitSummaryWidth,
     }
     localStorage.removeItem(commitSummaryWidthConfigKey)
+    this.commitSummaryWidthFraction = saveWidthFraction(
+      commitSummaryWidthFractionKey,
+      defaultCommitSummaryWidth,
+      window.innerWidth
+    )
     this.updateResizableConstraints()
     this.emitUpdate()
 
@@ -9228,7 +9438,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       return
     }
 
-    const running = this.scriptRunner.getRunningRun(repository)
+    const running = this.scriptRunner.getRunningRun(repository, 'script')
     if (running !== undefined) {
       this.emitError(
         new Error(
@@ -9250,15 +9460,65 @@ export class AppStore extends TypedBaseStore<IAppState> {
     await this._showPopup({ type: PopupType.ScriptOutput, repository, runId })
   }
 
-  /** Stops the script running for the repository, if any. */
-  public _stopRepositoryScript(repository: Repository) {
-    this.scriptRunner.stop(repository)
+  /**
+   * Runs a command the user typed in the repository's folder, which for a
+   * worktree is the worktree's own folder, on its checked out branch. It
+   * runs in the background, and a banner says how it went when it's done.
+   */
+  public async _runRepositoryCommand(
+    repository: Repository,
+    command: string,
+    options?: { readonly showOutput?: boolean }
+  ): Promise<void> {
+    const trimmed = command.trim()
+    if (trimmed.length === 0) {
+      return
+    }
+
+    addRecentCommand(repository, trimmed)
+
+    const running = this.scriptRunner.getRunningRun(repository, 'command')
+    if (running !== undefined) {
+      this.emitError(
+        new Error(
+          `"${getScriptRunLabel(running)}" is still running in ${
+            repository.name
+          }. Stop it before running another command.`
+        )
+      )
+      return
+    }
+
+    let runId: number
+    try {
+      runId = await this.scriptRunner.start(
+        repository,
+        trimmed,
+        trimmed,
+        'command'
+      )
+    } catch (e) {
+      this.emitError(e)
+      return
+    }
+    this.lastScriptStatuses.set(runId, 'running')
+
+    if (options?.showOutput === true) {
+      await this._showPopup({ type: PopupType.ScriptOutput, repository, runId })
+    } else {
+      this.emitUpdate()
+    }
+  }
+
+  /** Stops a script or command running for the repository. */
+  public _stopRepositoryScript(repository: Repository, runId: number) {
+    this.scriptRunner.stop(repository, runId)
     return Promise.resolve()
   }
 
-  /** Forgets the finished runs for the repository. */
+  /** Forgets the finished script runs for the repository. */
   public _clearRepositoryScriptHistory(repository: Repository) {
-    this.scriptRunner.clearHistory(repository)
+    this.scriptRunner.clearHistory(repository, 'script')
     return Promise.resolve()
   }
 
@@ -9276,6 +9536,20 @@ export class AppStore extends TypedBaseStore<IAppState> {
           continue
         }
 
+        const repository = this.repositories.find(
+          (r): r is Repository =>
+            r instanceof Repository && r.id === repositoryId
+        )
+        if (repository === undefined) {
+          continue
+        }
+
+        // The run may have changed the repository, such as a version bump
+        // that commits and tags, so show what it did
+        this._refreshRepository(repository).catch(e =>
+          log.error(`Could not refresh ${repository.name} after a run`, e)
+        )
+
         // The run just finished. If its output isn't on screen let the user
         // know with a banner.
         const popup = this.popupManager.currentPopup
@@ -9286,19 +9560,13 @@ export class AppStore extends TypedBaseStore<IAppState> {
           (popup.runId === undefined || popup.runId === run.id)
 
         if (!outputVisible) {
-          const repository = this.repositories.find(
-            (r): r is Repository =>
-              r instanceof Repository && r.id === repositoryId
-          )
-          if (repository !== undefined) {
-            this.currentBanner = {
-              type: BannerType.ScriptFinished,
-              repository,
-              runId: run.id,
-              scriptName: run.scriptName,
-              status: run.status,
-              exitCode: run.exitCode,
-            }
+          this.currentBanner = {
+            type: BannerType.ScriptFinished,
+            repository,
+            runId: run.id,
+            scriptName: getScriptRunLabel(run),
+            status: run.status,
+            exitCode: run.exitCode,
           }
         }
       }

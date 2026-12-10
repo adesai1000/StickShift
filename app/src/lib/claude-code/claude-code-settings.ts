@@ -1,4 +1,10 @@
 import { getBoolean, getNumber, setBoolean, setNumber } from '../local-storage'
+import { clamp } from '../clamp'
+import {
+  loadWidthFraction,
+  saveWidthFraction,
+  widthFromFraction,
+} from '../proportional-width'
 
 const executableKey = 'claude-code-executable'
 const configDirectoryKey = 'claude-code-config-directory'
@@ -88,12 +94,50 @@ export function setClaudeCodePanelOpen(open: boolean) {
   setBoolean(panelOpenKey, open)
 }
 
+/** The narrowest the panel gets, and the most of the window it may take */
+export const minimumClaudeCodePanelWidth = 320
+export const maximumClaudeCodePanelWidthFraction = 0.75
+
+/** The panel's width as a share of the window's */
+const panelWidthFractionKey = 'claude-code-panel-width-fraction'
+
 export function getClaudeCodePanelWidth(): number {
   return getNumber(panelWidthKey, defaultClaudeCodePanelWidth)
 }
 
 export function setClaudeCodePanelWidth(width: number) {
   setNumber(panelWidthKey, width)
+}
+
+/**
+ * The panel's width for the window's current width. The panel keeps its
+ * share of the window, so it stays in proportion to the repository view
+ * beside it on a smaller or larger screen.
+ */
+export function getClaudeCodePanelWidthForWindow(windowWidth: number): number {
+  const fraction = loadWidthFraction(
+    panelWidthFractionKey,
+    getClaudeCodePanelWidth(),
+    windowWidth
+  )
+  const maximum = Math.max(
+    minimumClaudeCodePanelWidth,
+    windowWidth * maximumClaudeCodePanelWidthFraction
+  )
+  return clamp(
+    widthFromFraction(fraction, windowWidth),
+    minimumClaudeCodePanelWidth,
+    maximum
+  )
+}
+
+/** Saves the panel's width, and its share of the window */
+export function setClaudeCodePanelWidthForWindow(
+  width: number,
+  windowWidth: number
+) {
+  setClaudeCodePanelWidth(width)
+  saveWidthFraction(panelWidthFractionKey, width, windowWidth)
 }
 
 function setOrRemove(key: string, value: string | null) {

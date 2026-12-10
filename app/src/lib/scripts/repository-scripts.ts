@@ -196,6 +196,15 @@ export const getScriptsToolbarButtonVisible = () =>
 export const setScriptsToolbarButtonVisible = (visible: boolean) =>
   setBoolean(toolbarButtonKey, visible)
 
+const commandToolbarButtonKey = 'run-command-toolbar-button-visible'
+
+/** Whether the "Run command" button is shown in the toolbar at all. */
+export const getCommandToolbarButtonVisible = () =>
+  getBoolean(commandToolbarButtonKey, true)
+
+export const setCommandToolbarButtonVisible = (visible: boolean) =>
+  setBoolean(commandToolbarButtonKey, visible)
+
 /**
  * A package manager to use for every repository instead of detecting it, or
  * undefined to auto-detect.

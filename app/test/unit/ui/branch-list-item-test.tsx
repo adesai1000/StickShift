@@ -37,6 +37,33 @@ describe('BranchListItem', () => {
     assert.equal(screen.getByText('just now').textContent, 'just now')
   })
 
+  it('marks a branch deleted on GitHub', () => {
+    const view = render(
+      <BranchListItem
+        name="feature"
+        isCurrentBranch={false}
+        matches={noMatches}
+        authorDate={undefined}
+        deletedOn="GitHub"
+      />
+    )
+
+    assert.notEqual(view.container.querySelector('.deleted-on-remote'), null)
+  })
+
+  it('leaves other branches unmarked', () => {
+    const view = render(
+      <BranchListItem
+        name="feature"
+        isCurrentBranch={false}
+        matches={noMatches}
+        authorDate={undefined}
+      />
+    )
+
+    assert.equal(view.container.querySelector('.deleted-on-remote'), null)
+  })
+
   it('drops dragged commits onto a non-current branch', () => {
     let droppedOnBranch: string | null = null
 

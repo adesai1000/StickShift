@@ -121,6 +121,7 @@ export enum PopupType {
   ConfirmDeleteCopilotBYOKProvider = 'ConfirmDeleteCopilotBYOKProvider',
   CopilotConflictResolutionAlwaysNudge = 'CopilotConflictResolutionAlwaysNudge',
   DeleteWorktreeFailed = 'DeleteWorktreeFailed',
+  CleanUpBranches = 'CleanUpBranches',
   ScriptOutput = 'ScriptOutput',
   ConfirmRunScript = 'ConfirmRunScript',
 }
@@ -544,6 +545,10 @@ export type PopupDetail =
       type: PopupType.DeleteWorktree
       repository: Repository
       worktreePath: string
+      /** The uncommitted files that deleting the worktree loses */
+      changes: ReadonlyArray<string>
+      /** Whether Git has the worktree locked */
+      isLocked: boolean
     }
   | {
       type: PopupType.DeleteWorktreeFailed
@@ -563,5 +568,13 @@ export type PopupDetail =
       repository: Repository
       scriptName: string
       command: string
+    }
+  | {
+      type: PopupType.CleanUpBranches
+      repository: Repository
+      /** Local branches deleted on the remote that can be deleted here */
+      branches: ReadonlyArray<Branch>
+      /** What to call the remote, such as "GitHub" */
+      remoteDisplayName: string
     }
 export type Popup = IBasePopup & PopupDetail

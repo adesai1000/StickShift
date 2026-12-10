@@ -353,6 +353,16 @@ dialog {
     }
   }
 
+  &#delete-worktree {
+    max-width: 500px;
+
+    .delete-worktree-changes {
+      margin: 0 0 var(--spacing);
+      padding-left: var(--spacing-double);
+      word-break: break-all;
+    }
+  }
+
   &#delete-worktree-failed {
     max-width: 750px;
     .xterm {
