@@ -41,10 +41,11 @@ Press <kbd>⌘</kbd>+<kbd>Esc</kbd>, or click **Claude Code** at the end of the 
 
 - **Run scripts from the toolbar.** Run `package.json` scripts with live output, a **Stop** button, and a history of past runs.
 - **Run any command.** Click **Run Command**, next to **Claude Code**, type a command such as `npm version patch`, and press <kbd>Enter</kbd>. It runs in the selected worktree, on its branch, and a banner tells you how it went. Press <kbd>↑</kbd> for commands you ran before.
-- **Branches your way.** Sort them by last update, pin the ones you use most, and search tags. Click the refresh button next to **New Branch** to reload the list and fetch from GitHub.
+- **Branches your way.** Sort them by last update, pin the ones you use most, and search tags. Click a section's header, such as **Other Branches**, to collapse it; searching still finds its branches. Click the refresh button next to **New Branch** to reload the list and fetch from GitHub.
 - **Clean up merged branches.** A cloud icon marks local branches deleted on GitHub, such as after their pull request merged. **Clean Up Branches Deleted on GitHub** deletes them all at once, and leaves a branch unticked when it has commits GitHub doesn't.
 - **Worktrees that delete.** Deleting a worktree tells you first about any files that aren't committed, then deletes it even when it's locked or a dev server is still writing to it. If Git can't empty the folder, StickShift moves it to the Trash. The refresh button in the worktree list removes worktrees whose folder you deleted in Finder.
 - **A tidy sidebar.** Reorder your repositories, and scale all text from 10 px to 18 px.
+- **A toolbar you can size.** Drag the edge between any two toolbar buttons to make one wider and the other narrower, including **Run Command** and **Claude Code**.
 - **Panes that keep their shape.** The sidebar, the file list, and the Claude Code panel keep their share of the window, so moving to a smaller screen shrinks them together instead of squeezing the diff.
 - **Nothing phones home.** No usage statistics, no crash reports, and no update checks.
 
