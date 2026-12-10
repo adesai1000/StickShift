@@ -5,11 +5,19 @@ import { getGitHookEnvShell } from '../hooks/config'
 
 export type ScriptRunStatus = 'running' | 'succeeded' | 'failed' | 'stopped'
 
+/**
+ * What started a run: a package.json script from the Run Script button, or
+ * a command typed into the Run Command button
+ */
+export type ScriptRunKind = 'script' | 'command'
+
 /** The state of a script that is running, or has run, for a repository. */
 export interface IScriptRun {
   /** Unique, increasing id so runs can be told apart in the history. */
   readonly id: number
   readonly repositoryId: number
+  readonly kind: ScriptRunKind
+  /** The script's name, or for a typed command the command itself */
   readonly scriptName: string
   /** The full shell command that was executed, e.g. `npm run test`. */
   readonly command: string
@@ -46,16 +54,33 @@ const shellEnvTtl = 5 * 60 * 1000
 /** How long to wait after SIGTERM before sending SIGKILL. */
 const killGracePeriod = 3000
 
+/** Typed commands longer than this are shortened where they're named */
+const maxCommandLabelLength = 60
+
+/**
+ * What to call a run in titles and banners: the script's name, or a typed
+ * command, shortened when it's long
+ */
+export function getScriptRunLabel(run: IScriptRun): string {
+  const { kind, scriptName } = run
+  return kind === 'command' && scriptName.length > maxCommandLabelLength
+    ? `${scriptName.slice(0, maxCommandLabelLength - 1)}…`
+    : scriptName
+}
+
 interface ICachedEnv {
   readonly env: NodeJS.ProcessEnv
   readonly resolvedAt: number
 }
 
 /**
- * Runs package.json scripts for repositories, one at a time per repository,
- * and keeps a history of runs with their output so they can be reviewed.
+ * Runs package.json scripts and typed commands for repositories, and keeps a
+ * history of runs with their output so they can be reviewed. A repository
+ * runs one script and one command at a time, so a command such as a version
+ * bump can run while a script such as a dev server keeps going.
  */
 export class ScriptRunner {
+  /** The running processes, by run id */
   private readonly processes = new Map<number, ChildProcess>()
   private readonly history = new Map<number, ReadonlyArray<IScriptRun>>()
   private cachedEnv: ICachedEnv | null = null
@@ -85,35 +110,41 @@ export class ScriptRunner {
     return this.getRuns(repository).find(r => r.id === id)
   }
 
-  /** The currently running script for the repository, if any. */
-  public getRunningRun(repository: Repository): IScriptRun | undefined {
-    return this.getRuns(repository).find(r => r.status === 'running')
+  /** The script, or command, running for the repository, if any. */
+  public getRunningRun(
+    repository: Repository,
+    kind: ScriptRunKind
+  ): IScriptRun | undefined {
+    return this.getRuns(repository).find(
+      r => r.status === 'running' && r.kind === kind
+    )
   }
 
-  public isRunning(repository: Repository) {
-    return this.getRunningRun(repository) !== undefined
+  public isRunning(repository: Repository, kind: ScriptRunKind) {
+    return this.getRunningRun(repository, kind) !== undefined
   }
 
   /**
-   * Starts a script for the repository. Rejects if one is already running
-   * for it. Resolves with the new run's id once the process has been spawned.
+   * Starts a script, or a typed command, for the repository. Rejects if one
+   * of the same kind is already running for it. Resolves with the new run's
+   * id once the process has been spawned.
    */
   public async start(
     repository: Repository,
     scriptName: string,
-    command: string
+    command: string,
+    kind: ScriptRunKind = 'script'
   ): Promise<number> {
-    if (this.isRunning(repository)) {
+    if (this.isRunning(repository, kind)) {
       throw new Error(
-        `A script is already running for ${repository.name}. Stop it first.`
+        `A ${kind} is already running for ${repository.name}. Stop it first.`
       )
     }
-
-    const env = await this.getEnv(repository.path)
 
     const run: IScriptRun = {
       id: this.nextRunId++,
       repositoryId: repository.id,
+      kind,
       scriptName,
       command,
       status: 'running',
@@ -124,11 +155,24 @@ export class ScriptRunner {
       outputTruncated: false,
       totalChunks: 1,
     }
+    // Old runs make room, but never one still running, which a script and
+    // a command running side by side could otherwise push out
     this.history.set(repository.id, [
       run,
-      ...this.getRuns(repository).slice(0, maxHistoryLength - 1),
+      ...this.getRuns(repository).filter(
+        (r, i) => i < maxHistoryLength - 1 || r.status === 'running'
+      ),
     ])
     this.scheduleUpdate()
+
+    // The run is in the history before this waits, so a second start of the
+    // same kind finds it running and is refused
+    const env = await this.getEnv(repository.path)
+
+    // Stopped while the environment loaded, before there was a process
+    if (this.getRunById(repository.id, run.id)?.status !== 'running') {
+      return run.id
+    }
 
     let child: ChildProcess
     try {
@@ -147,7 +191,7 @@ export class ScriptRunner {
       return run.id
     }
 
-    this.processes.set(repository.id, child)
+    this.processes.set(run.id, child)
 
     child.stdout?.on('data', (chunk: Buffer) =>
       this.append(repository.id, run.id, chunk.toString('utf8'))
@@ -162,7 +206,7 @@ export class ScriptRunner {
       const current = this.getRunById(repository.id, run.id)
       if (current === undefined || current.status !== 'running') {
         // Already marked as stopped or failed
-        this.processes.delete(repository.id)
+        this.processes.delete(run.id)
         return
       }
       const status: ScriptRunStatus =
@@ -177,12 +221,18 @@ export class ScriptRunner {
     return run.id
   }
 
-  /** Stops the running script for the repository, if any. */
-  public stop(repository: Repository) {
-    const child = this.processes.get(repository.id)
-    const run = this.getRunningRun(repository)
+  /** Stops the given run of the repository, if it's still running. */
+  public stop(repository: Repository, runId: number) {
+    const child = this.processes.get(runId)
+    const run = this.getRunById(repository.id, runId)
 
-    if (child === undefined || run === undefined) {
+    if (run === undefined || run.status !== 'running') {
+      return
+    }
+
+    // Not started yet: `start` sees the run stopped and doesn't start it
+    if (child === undefined) {
+      this.finish(repository.id, run.id, 'stopped', null, '\r\nStopped\r\n')
       return
     }
 
@@ -215,16 +265,20 @@ export class ScriptRunner {
 
     signalGroup('SIGTERM')
     setTimeout(() => {
-      if (this.processes.get(repository.id) === child) {
+      if (this.processes.get(runId) === child) {
         signalGroup('SIGKILL')
       }
     }, killGracePeriod)
   }
 
-  /** Forgets every finished run for the repository. */
-  public clearHistory(repository: Repository) {
-    const running = this.getRunningRun(repository)
-    this.history.set(repository.id, running !== undefined ? [running] : [])
+  /** Forgets every finished run of the given kind for the repository. */
+  public clearHistory(repository: Repository, kind: ScriptRunKind) {
+    this.history.set(
+      repository.id,
+      this.getRuns(repository).filter(
+        r => r.kind !== kind || r.status === 'running'
+      )
+    )
     this.scheduleUpdate()
   }
 
@@ -254,7 +308,7 @@ export class ScriptRunner {
     exitCode: number | null,
     summary: string
   ) {
-    this.processes.delete(repositoryId)
+    this.processes.delete(runId)
     this.update(repositoryId, runId, run => ({
       ...trimOutput(appendTo(run, summary), maxFinishedOutputChars),
       status,

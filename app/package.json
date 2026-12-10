@@ -3,7 +3,7 @@
   "productName": "StickShift",
   "bundleID": "com.stickshift.StickShift",
   "companyName": "StickShift",
-  "version": "2.2.1",
+  "version": "3.1.0",
   "main": "./main.js",
   "repository": {
     "type": "git",

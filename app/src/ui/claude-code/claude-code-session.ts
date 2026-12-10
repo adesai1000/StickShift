@@ -7,6 +7,7 @@ import untildify from 'untildify'
 import { getMonospaceFontFamily } from '../get-monospace-font-family'
 import { openExternal } from '../main-process-proxy'
 import { getShellEnv } from '../../lib/hooks/get-shell-env'
+import { moveItemBefore } from '../../lib/move-item'
 import { getGitHookEnvShell } from '../../lib/hooks/config'
 import { resolveClaudeCodeExecutable } from '../../lib/claude-code/find-claude-code'
 import { isDefaultClaudeCodeConfigDirectory } from '../../lib/claude-code/claude-code-conversations'
@@ -328,6 +329,18 @@ export class ClaudeCodeSessions {
   public activate(session: ClaudeCodeSession) {
     this._active = session
     this.emitChange()
+  }
+
+  /**
+   * Moves the session's tab in front of the tab now at `beforeIndex`, or to
+   * the end when `beforeIndex` is the number of sessions.
+   */
+  public move(session: ClaudeCodeSession, beforeIndex: number) {
+    const sessions = moveItemBefore(this._sessions, session, beforeIndex)
+    if (sessions !== this._sessions) {
+      this._sessions = sessions
+      this.emitChange()
+    }
   }
 
   /** Stops the session and shows the one that took its place */

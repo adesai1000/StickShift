@@ -3,7 +3,7 @@ import { Dialog, DialogContent, DialogFooter } from '../dialog'
 import { Button } from '../lib/button'
 import { Terminal } from '../terminal'
 import { Repository } from '../../models/repository'
-import { IScriptRun } from '../../lib/scripts/script-runner'
+import { getScriptRunLabel, IScriptRun } from '../../lib/scripts/script-runner'
 import { Dispatcher } from '../dispatcher'
 import { Octicon } from '../octicons'
 import * as octicons from '../octicons/octicons.generated'
@@ -57,13 +57,24 @@ export class ScriptOutputDialog extends React.Component<IScriptOutputDialogProps
   }
 
   private onStop = () => {
-    this.props.dispatcher.stopRepositoryScript(this.props.repository)
+    const { run, repository } = this.props
+    if (run !== undefined) {
+      this.props.dispatcher.stopRepositoryScript(repository, run.id)
+    }
   }
 
   private onRunAgain = () => {
-    const { run, repository } = this.props
-    if (run !== undefined) {
-      this.props.dispatcher.runRepositoryScript(repository, run.scriptName, {
+    const { run, repository, dispatcher } = this.props
+    if (run === undefined) {
+      return
+    }
+
+    if (run.kind === 'command') {
+      dispatcher.runRepositoryCommand(repository, run.command, {
+        showOutput: true,
+      })
+    } else {
+      dispatcher.runRepositoryScript(repository, run.scriptName, {
         skipConfirmation: true,
       })
     }
@@ -113,7 +124,7 @@ export class ScriptOutputDialog extends React.Component<IScriptOutputDialogProps
   public render() {
     const { run, repository } = this.props
     const title = run
-      ? `${run.scriptName} in ${repository.name}`
+      ? `${getScriptRunLabel(run)} in ${repository.name}`
       : `Scripts in ${repository.name}`
     const isRunning = run?.status === 'running'
 

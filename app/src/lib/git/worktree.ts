@@ -142,18 +142,124 @@ export async function addWorktree(
   await git(args, repository.path, 'addWorktree')
 }
 
-export async function removeWorktree(
+/**
+ * Parses `git status --porcelain -z` into the paths it lists. A renamed or
+ * copied file counts once, under its new path.
+ */
+export function parseWorktreeChanges(stdout: string): ReadonlyArray<string> {
+  const fields = stdout.split('\0')
+  const paths = new Array<string>()
+
+  for (let i = 0; i < fields.length; i++) {
+    const field = fields[i]
+    if (field.length < 4) {
+      continue
+    }
+
+    paths.push(field.substring(3))
+
+    // A rename or a copy is followed by the path it came from
+    if (field[0] === 'R' || field[0] === 'C') {
+      i++
+    }
+  }
+
+  return paths
+}
+
+/**
+ * The files that deleting the worktree at the given path would lose:
+ * modified, staged, and untracked files. An untracked folder counts once.
+ * There are none when the folder is already gone.
+ */
+export async function getWorktreeChanges(
+  worktreePath: string
+): Promise<ReadonlyArray<string>> {
+  if (!(await pathExists(worktreePath))) {
+    return []
+  }
+
+  // The same check `git worktree remove` makes before it refuses
+  const result = await git(
+    ['status', '--porcelain', '-z', '--ignore-submodules=none'],
+    worktreePath,
+    'getWorktreeChanges'
+  )
+
+  return parseWorktreeChanges(result.stdout)
+}
+
+/**
+ * Has Git forget the linked worktrees whose folders no longer exist, such
+ * as ones deleted in Finder. Locked worktrees stay.
+ */
+export async function pruneWorktrees(repositoryPath: string): Promise<void> {
+  await git(['worktree', 'prune'], repositoryPath, 'pruneWorktrees')
+}
+
+/** Forcing twice also removes a locked worktree */
+async function forceRemoveWorktree(
+  repositoryPath: string,
+  worktreePath: string
+): Promise<void> {
+  await git(
+    ['worktree', 'remove', '--force', '--force', worktreePath],
+    repositoryPath,
+    'removeWorktree'
+  )
+}
+
+/**
+ * Deletes a linked worktree and its folder, with any changes in it, even
+ * when the worktree is locked or a program is still using the folder.
+ *
+ * `git worktree remove` can't empty a folder that a program keeps writing
+ * to, such as a dev server, or one holding files it may not delete. It gives
+ * up after it has already forgotten the worktree, so trying it again only
+ * fails with "is not a working tree". When the folder is still there, this
+ * hands it to `moveFolderAside`, such as a move to the Trash, which renames
+ * the folder instead of emptying it, and then has Git forget the worktree.
+ *
+ * @param repositoryPath Any worktree of the repository, to run Git in
+ */
+export async function deleteWorktree(
   repositoryPath: string,
   worktreePath: string,
-  force: boolean = false
+  moveFolderAside: (path: string) => Promise<void>
 ): Promise<void> {
-  const args = ['worktree', 'remove']
-  if (force) {
-    args.push('--force')
-  }
-  args.push(worktreePath)
+  const path = Path.normalize(worktreePath)
+  const isListed = async () =>
+    (await listWorktrees(repositoryPath)).some(
+      wt => wt.type === 'linked' && wt.path === path
+    )
 
-  await git(args, repositoryPath, 'removeWorktree')
+  // Only ever move a folder that Git lists as a linked worktree. For any
+  // other path, such as the main worktree, Git explains why it can't.
+  if (!(await isListed())) {
+    return forceRemoveWorktree(repositoryPath, worktreePath)
+  }
+
+  let gitError: Error | null = null
+  try {
+    await forceRemoveWorktree(repositoryPath, worktreePath)
+  } catch (e) {
+    gitError = e
+    log.warn(`Git couldn't delete the worktree '${worktreePath}'`, e)
+  }
+
+  if (await pathExists(worktreePath)) {
+    try {
+      await moveFolderAside(worktreePath)
+    } catch (e) {
+      throw gitError ?? e
+    }
+  }
+
+  // Git still lists the worktree when it gave up before forgetting it. Now
+  // that the folder is gone, removing it again only forgets it.
+  if (await isListed()) {
+    await forceRemoveWorktree(repositoryPath, worktreePath)
+  }
 }
 
 export async function moveWorktree(

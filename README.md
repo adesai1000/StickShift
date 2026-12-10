@@ -21,7 +21,7 @@ StickShift puts them in one place. You get everything GitHub Desktop ships, plus
 
 Press <kbd>⌘</kbd>+<kbd>Esc</kbd>, or click **Claude Code** at the end of the toolbar, and Claude Code opens in a panel next to your repository. It's the real CLI in a real terminal, so slash commands, plan mode, and permission prompts all work the way you're used to.
 
-- **Several sessions.** Click **+** to start another one. Each session gets a tab named after its conversation.
+- **Several sessions.** Click **+** to start another one. Each session gets a tab named after its conversation. Drag a tab to put it in another place.
 - **Your working folder.** Set a working folder in Settings → **Claude Code**, such as the folder that holds your repositories, and every session starts there. Without one, sessions start in the selected repository's folder.
 - **Pick up past conversations.** The **+** menu finds the conversations Claude Code kept for the working folder, or a folder above it. Continue the last one, or choose from the list.
 - **Always running.** The panel belongs to the app, not a repository, so switching repositories keeps your sessions on screen. Hiding the panel doesn't stop them either.
@@ -30,6 +30,8 @@ Press <kbd>⌘</kbd>+<kbd>Esc</kbd>, or click **Claude Code** at the end of the 
 
 ### Review like an editor
 
+- **Review a branch before the pull request.** The **Review** tab, next to **History**, lists every file your branch changes since it left the base branch, across all its commits, with the final diff a reviewer will see. Pick the base branch, and include your uncommitted changes if you like. Press <kbd>⌘</kbd>+<kbd>3</kbd> to open it.
+- **See where each commit came from.** The History list shows the branch each commit was made on after its date, read from merge messages when the branch is gone.
 - **Tabs for changed files.** Every file you open from the Changes list gets a tab above the diff. Close tabs with **×**, a middle click, or the tab menu.
 - **Whole files, no wrapping.** Open every diff fully expanded, and let long lines scroll instead of wrap.
 - **Jump to your editor.** Right-click any diff and open the file in your editor, with a different default editor per repository if you like.
@@ -38,8 +40,12 @@ Press <kbd>⌘</kbd>+<kbd>Esc</kbd>, or click **Claude Code** at the end of the 
 ### The rest of your workflow
 
 - **Run scripts from the toolbar.** Run `package.json` scripts with live output, a **Stop** button, and a history of past runs.
-- **Branches your way.** Sort them by last update, pin the ones you use most, and search tags.
+- **Run any command.** Click **Run Command**, next to **Claude Code**, type a command such as `npm version patch`, and press <kbd>Enter</kbd>. It runs in the selected worktree, on its branch, and a banner tells you how it went. Press <kbd>↑</kbd> for commands you ran before.
+- **Branches your way.** Sort them by last update, pin the ones you use most, and search tags. Click the refresh button next to **New Branch** to reload the list and fetch from GitHub.
+- **Clean up merged branches.** A cloud icon marks local branches deleted on GitHub, such as after their pull request merged. **Clean Up Branches Deleted on GitHub** deletes them all at once, and leaves a branch unticked when it has commits GitHub doesn't.
+- **Worktrees that delete.** Deleting a worktree tells you first about any files that aren't committed, then deletes it even when it's locked or a dev server is still writing to it. If Git can't empty the folder, StickShift moves it to the Trash. The refresh button in the worktree list removes worktrees whose folder you deleted in Finder.
 - **A tidy sidebar.** Reorder your repositories, and scale all text from 10 px to 18 px.
+- **Panes that keep their shape.** The sidebar, the file list, and the Claude Code panel keep their share of the window, so moving to a smaller screen shrinks them together instead of squeezing the diff.
 - **Nothing phones home.** No usage statistics, no crash reports, and no update checks.
 
 ## Installation

@@ -14,6 +14,11 @@
     .filter-list-filter-field {
       min-width: 0;
     }
+
+    // An icon-only button that reloads the list
+    .refresh-list-button {
+      flex-shrink: 0;
+    }
   }
 
   &-container {

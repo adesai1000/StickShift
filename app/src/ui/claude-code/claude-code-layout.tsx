@@ -4,10 +4,10 @@ import { ClaudeCodePanel } from './claude-code-panel'
 import {
   defaultClaudeCodePanelWidth,
   getClaudeCodePanelOpen,
-  getClaudeCodePanelWidth,
+  getClaudeCodePanelWidthForWindow,
   moveMistakenConfigDirectory,
   setClaudeCodePanelOpen,
-  setClaudeCodePanelWidth,
+  setClaudeCodePanelWidthForWindow,
 } from '../../lib/claude-code/claude-code-settings'
 import { isClaudeCodeConfigDirectorySync } from '../../lib/claude-code/claude-code-conversations'
 
@@ -25,7 +25,7 @@ interface IClaudeCodeLayoutState {
 
 /**
  * Lays out the repository view with the Claude Code panel on its right, and
- * remembers whether the panel is open and how wide it is.
+ * remembers whether the panel is open and how much of the window it takes.
  */
 export class ClaudeCodeLayout extends React.Component<
   IClaudeCodeLayoutProps,
@@ -36,7 +36,23 @@ export class ClaudeCodeLayout extends React.Component<
     moveMistakenConfigDirectory(isClaudeCodeConfigDirectorySync)
     this.state = {
       isOpen: getClaudeCodePanelOpen(),
-      width: getClaudeCodePanelWidth(),
+      width: getClaudeCodePanelWidthForWindow(window.innerWidth),
+    }
+  }
+
+  public componentDidMount() {
+    window.addEventListener('resize', this.onWindowResize)
+  }
+
+  public componentWillUnmount() {
+    window.removeEventListener('resize', this.onWindowResize)
+  }
+
+  /** Keeps the panel's share of the window, such as on a smaller screen */
+  private onWindowResize = () => {
+    const width = getClaudeCodePanelWidthForWindow(window.innerWidth)
+    if (width !== this.state.width) {
+      this.setState({ width })
     }
   }
 
@@ -80,7 +96,7 @@ export class ClaudeCodeLayout extends React.Component<
   }
 
   private onWidthChanged = (width: number) => {
-    setClaudeCodePanelWidth(width)
+    setClaudeCodePanelWidthForWindow(width, window.innerWidth)
     this.setState({ width })
   }
 

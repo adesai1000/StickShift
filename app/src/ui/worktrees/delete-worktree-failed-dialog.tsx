@@ -15,7 +15,7 @@ interface IDeleteWorktreeFailedDialogProps {
   readonly onDeleteWorktree: (
     repository: Repository,
     worktreePath: string,
-    force: boolean
+    discardChanges: boolean
   ) => Promise<void>
   readonly onSwitchToWorktree: (
     repository: Repository,
@@ -30,6 +30,10 @@ interface IDeleteWorktreeFailedDialogState {
   readonly isDeleting: boolean
 }
 
+/**
+ * Shown when a worktree couldn't be deleted even after moving its folder to
+ * the Trash, with the error and a way to try again.
+ */
 export class DeleteWorktreeFailedDialog extends React.Component<
   IDeleteWorktreeFailedDialogProps,
   IDeleteWorktreeFailedDialogState
@@ -60,19 +64,15 @@ export class DeleteWorktreeFailedDialog extends React.Component<
         <DialogContent>
           <div id="delete-worktree-failed-message">
             <p>
-              Deleting the worktree <Ref>{name}</Ref> failed.
+              StickShift couldn't delete the worktree <Ref>{name}</Ref>.
             </p>
             {this.renderErrorMessage()}
-            <p>
-              Would you like to forcefully delete the worktree <Ref>{name}</Ref>
-              ?
-            </p>
           </div>
         </DialogContent>
         <DialogFooter>
           <OkCancelButtonGroup
             destructive={true}
-            okButtonText="Forcefully delete"
+            okButtonText={__DARWIN__ ? 'Try Again' : 'Try again'}
           />
         </DialogFooter>
       </Dialog>

@@ -1,5 +1,5 @@
 import * as Path from 'path'
-import { writeFile } from 'fs/promises'
+import { rm, writeFile } from 'fs/promises'
 import {
   AccountsStore,
   CloningRepositoriesStore,
@@ -159,6 +159,7 @@ import {
   IDisplayHistory,
   PossibleSelections,
   RepositorySectionTab,
+  BranchReviewStatus,
   SelectionType,
   IRepositoryState,
   ChangesSelectionKind,
@@ -229,13 +230,20 @@ import {
   RepositoryType,
   listWorktrees,
   resolveMainWorktreePath,
-  removeWorktree,
+  deleteWorktree,
+  getWorktreeChanges,
+  pruneWorktrees,
   moveWorktree,
   getCommitRangeDiff,
   getCommitRangeChangedFiles,
   updateRemoteHEAD,
   getBranchMergeBaseChangedFiles,
   getBranchMergeBaseDiff,
+  getBranchReviewBase,
+  getBranchReviewChangedFiles,
+  getBranchReviewCommitCount,
+  getBranchReviewDiff,
+  getBranchNamesForCommits,
   checkoutCommit,
   getRemoteURL,
   getGlobalConfigPath,
@@ -275,7 +283,10 @@ import { TypedBaseStore } from './base-store'
 import { MergeTreeResult } from '../../models/merge'
 import { promiseWithMinimumTimeout } from '../promise'
 import { BackgroundFetcher } from './helpers/background-fetcher'
-import { RepositoryStateCache } from './repository-state-cache'
+import {
+  RepositoryStateCache,
+  branchReviewIncludeUncommittedKey,
+} from './repository-state-cache'
 import { readEmoji } from '../read-emoji'
 import { Emoji } from '../emoji'
 import { GitStoreCache } from './git-store-cache'
@@ -374,7 +385,17 @@ import {
   setTextSize,
   clampTextSize,
 } from '../../ui/lib/text-size'
-import { ScriptRunner, ScriptRunStatus } from '../scripts/script-runner'
+import {
+  getScriptRunLabel,
+  ScriptRunner,
+  ScriptRunStatus,
+} from '../scripts/script-runner'
+import { addRecentCommand } from '../scripts/recent-commands'
+import {
+  loadWidthFraction,
+  saveWidthFraction,
+  widthFromFraction,
+} from '../proportional-width'
 import {
   diffWrapLinesDefault,
   getDiffWrapLines,
@@ -500,6 +521,13 @@ const sidebarWidthConfigKey: string = 'sidebar-width'
 
 const defaultCommitSummaryWidth: number = 250
 const commitSummaryWidthConfigKey: string = 'commit-summary-width'
+
+/**
+ * The sidebar's and the History file list's widths as a share of the
+ * window's, so the panes keep their proportions on a smaller or larger screen
+ */
+const sidebarWidthFractionKey = 'sidebar-width-fraction'
+const commitSummaryWidthFractionKey = 'commit-summary-width-fraction'
 
 const defaultStashedFilesWidth: number = 250
 const stashedFilesWidthConfigKey: string = 'stashed-files-width'
@@ -675,6 +703,9 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
   private sidebarWidth = constrain(defaultSidebarWidth)
   private commitSummaryWidth = constrain(defaultCommitSummaryWidth)
+  /** Shares of the window's width, 0 until loaded */
+  private sidebarWidthFraction = 0
+  private commitSummaryWidthFraction = 0
   private stashedFilesWidth = constrain(defaultStashedFilesWidth)
   private pullRequestFileListWidth = constrain(defaultPullRequestFileListWidth)
   private branchDropdownWidth = constrain(defaultBranchDropdownWidth)
@@ -713,6 +744,18 @@ export class AppStore extends TypedBaseStore<IAppState> {
     hideWhitespaceInHistoryDiffDefault
   private hideWhitespaceInPullRequestDiff: boolean =
     hideWhitespaceInPullRequestDiffDefault
+
+  /**
+   * The latest Review tab load for each repository, by repository hash, so
+   * that a slow load can't overwrite the result of a newer one
+   */
+  private readonly branchReviewLoadIds = new Map<string, number>()
+
+  /**
+   * The branches each repository's commit branch names were computed with,
+   * by repository hash. The names are stale once a branch moves.
+   */
+  private readonly commitBranchNamesRefs = new Map<string, string>()
   /** Whether or not the spellchecker is enabled for commit summary and description */
   private commitSpellcheckEnabled: boolean = commitSpellcheckEnabledDefault
   private showSideBySideDiff: boolean = ShowSideBySideDiffDefault
@@ -1894,6 +1937,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
         showBranchList: false,
       }))
       this.updateOrSelectFirstCommit(repository, commits)
+      this.updateCommitBranchNames(repository)
 
       return this.emitUpdate()
     }
@@ -1962,6 +2006,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
     this.emitUpdate()
 
     this.updateOrSelectFirstCommit(repository, commitSHAs)
+    this.updateCommitBranchNames(repository)
 
     if (this.currentMergeTreePromise != null) {
       return this.currentMergeTreePromise
@@ -2057,7 +2102,53 @@ export class AppStore extends TypedBaseStore<IAppState> {
         commitSHAs: commits.concat(newCommits),
       }))
       this.emitUpdate()
+      this.updateCommitBranchNames(repository)
     }
+  }
+
+  /**
+   * Work out which branch each commit in the History tab was made on, for the
+   * commits that don't have a name yet. Names everything again when a branch
+   * has moved since the last time.
+   */
+  private async updateCommitBranchNames(repository: Repository) {
+    const { compareState, branchesState, commitBranchNames } =
+      this.repositoryStateCache.get(repository)
+
+    const refs = branchesState.allBranches
+      .map(b => `${b.ref} ${b.tip.sha}`)
+      .join('\n')
+    const refsChanged = this.commitBranchNamesRefs.get(repository.hash) !== refs
+    const missing = compareState.commitSHAs.filter(
+      sha => refsChanged || !commitBranchNames.has(sha)
+    )
+
+    if (missing.length === 0) {
+      return
+    }
+
+    this.commitBranchNamesRefs.set(repository.hash, refs)
+
+    let names: Map<string, string>
+    try {
+      names = await getBranchNamesForCommits(repository, missing)
+    } catch (e) {
+      log.error('Could not work out the branches of commits', e)
+      return
+    }
+
+    // A newer call started after the branches moved, and will name them
+    if (this.commitBranchNamesRefs.get(repository.hash) !== refs) {
+      return
+    }
+
+    this.repositoryStateCache.update(repository, state => ({
+      commitBranchNames: new Map([
+        ...(refsChanged ? [] : state.commitBranchNames),
+        ...names,
+      ]),
+    }))
+    this.emitUpdate()
   }
 
   /** This shouldn't be called directly. See `Dispatcher`. */
@@ -2509,6 +2600,16 @@ export class AppStore extends TypedBaseStore<IAppState> {
     this.commitSummaryWidth = constrain(
       getNumber(commitSummaryWidthConfigKey, defaultCommitSummaryWidth)
     )
+    this.sidebarWidthFraction = loadWidthFraction(
+      sidebarWidthFractionKey,
+      this.sidebarWidth.value,
+      window.innerWidth
+    )
+    this.commitSummaryWidthFraction = loadWidthFraction(
+      commitSummaryWidthFractionKey,
+      this.commitSummaryWidth.value,
+      window.innerWidth
+    )
     this.stashedFilesWidth = constrain(
       getNumber(stashedFilesWidthConfigKey, defaultStashedFilesWidth)
     )
@@ -2785,6 +2886,25 @@ export class AppStore extends TypedBaseStore<IAppState> {
   }
 
   private updateResizableConstraints() {
+    // Size the sidebar and the History file list from their share of the
+    // window, so they keep their proportions when the window changes size,
+    // such as on another screen. The limits below still apply.
+    if (this.sidebarWidthFraction > 0) {
+      this.sidebarWidth = {
+        ...this.sidebarWidth,
+        value: widthFromFraction(this.sidebarWidthFraction, window.innerWidth),
+      }
+    }
+    if (this.commitSummaryWidthFraction > 0) {
+      this.commitSummaryWidth = {
+        ...this.commitSummaryWidth,
+        value: widthFromFraction(
+          this.commitSummaryWidthFraction,
+          window.innerWidth
+        ),
+      }
+    }
+
     const showWorktreeDropdown = this.isWorktreeDropdownVisible()
     const showRunScriptDropdown = this.isRunScriptDropdownVisible()
 
@@ -3479,6 +3599,8 @@ export class AppStore extends TypedBaseStore<IAppState> {
         includingStatus: true,
         clearPartialState: false,
       })
+    } else if (selectedSection === RepositorySectionTab.Review) {
+      await this._loadBranchReview(repository)
     }
 
     if (forceButtonFocus) {
@@ -4271,6 +4393,8 @@ export class AppStore extends TypedBaseStore<IAppState> {
         includingStatus: false,
         clearPartialState: false,
       })
+    } else if (section === RepositorySectionTab.Review) {
+      refreshSectionPromise = this._loadBranchReview(repository)
     } else {
       return assertNever(section, `Unknown section: ${section}`)
     }
@@ -4297,6 +4421,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
     this.updateMenuItemLabels(latestState)
 
     this._initializeCompare(repository)
+    this.updateCommitBranchNames(repository)
 
     this.updateCurrentTutorialStep(repository)
   }
@@ -5256,6 +5381,47 @@ export class AppStore extends TypedBaseStore<IAppState> {
   }
 
   /**
+   * Deletes local branches whose remote branch was deleted, such as after
+   * their pull requests merged. Branches that can't be deleted are skipped,
+   * and named in one error at the end.
+   *
+   * This shouldn't be called directly. See 'Dispatcher'.
+   */
+  public async _deleteBranchesDeletedOnRemote(
+    repository: Repository,
+    branchNames: ReadonlyArray<string>
+  ): Promise<void> {
+    // A worktree whose folder was deleted outside the app still claims its
+    // branch, and Git won't delete a branch a worktree has checked out
+    await pruneWorktrees(repository.path).catch(e =>
+      log.error('Could not prune worktrees', e)
+    )
+
+    const failures = new Array<{ name: string; error: Error }>()
+    for (const name of branchNames) {
+      try {
+        await deleteLocalBranch(repository, name)
+        log.info(`Deleted the branch ${name}, which was deleted on its remote`)
+      } catch (error) {
+        failures.push({ name, error })
+      }
+    }
+
+    await this._refreshRepository(repository)
+
+    if (failures.length > 0) {
+      const names = failures.map(f => f.name).join(', ')
+      this.emitError(
+        new Error(
+          `StickShift couldn't delete ${
+            failures.length === 1 ? 'the branch' : 'these branches'
+          }: ${names}.\n\n${failures[0].error.message}`
+        )
+      )
+    }
+  }
+
+  /**
    * Deletes the local branch. If the parameter `includeUpstream` is true, the
    * upstream branch will be deleted also.
    */
@@ -6185,6 +6351,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
   public _setSidebarWidth(width: number): Promise<void> {
     this.sidebarWidth = { ...this.sidebarWidth, value: width }
     setNumber(sidebarWidthConfigKey, width)
+    this.sidebarWidthFraction = saveWidthFraction(
+      sidebarWidthFractionKey,
+      width,
+      window.innerWidth
+    )
     this.updateResizableConstraints()
     this.emitUpdate()
 
@@ -6194,6 +6365,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
   public _resetSidebarWidth(): Promise<void> {
     this.sidebarWidth = { ...this.sidebarWidth, value: defaultSidebarWidth }
     localStorage.removeItem(sidebarWidthConfigKey)
+    this.sidebarWidthFraction = saveWidthFraction(
+      sidebarWidthFractionKey,
+      defaultSidebarWidth,
+      window.innerWidth
+    )
     this.updateResizableConstraints()
     this.emitUpdate()
 
@@ -6280,30 +6456,87 @@ export class AppStore extends TypedBaseStore<IAppState> {
     return result.repository
   }
 
-  /** This shouldn't be called directly. See 'Dispatcher'. */
-  public _requestDeleteWorktree(
+  /**
+   * What deleting the worktree would override: the files it loses, and
+   * whether Git has the worktree locked.
+   */
+  private async getWorktreeDeletionRisks(
     repository: Repository,
     worktreePath: string
-  ): void {
-    if (this.confirmWorktreeRemoval) {
+  ) {
+    const [changes, worktrees] = await Promise.all([
+      getWorktreeChanges(worktreePath).catch(e => {
+        log.error(`Could not list the changes in '${worktreePath}'`, e)
+        return []
+      }),
+      listWorktrees(repository).catch(e => {
+        log.error('Could not list worktrees', e)
+        return []
+      }),
+    ])
+
+    const isLocked = worktrees.some(
+      wt => wt.path === worktreePath && wt.isLocked
+    )
+
+    return { changes, isLocked }
+  }
+
+  /** This shouldn't be called directly. See 'Dispatcher'. */
+  public async _requestDeleteWorktree(
+    repository: Repository,
+    worktreePath: string
+  ): Promise<void> {
+    const { changes, isLocked } = await this.getWorktreeDeletionRisks(
+      repository,
+      worktreePath
+    )
+
+    // Uncommitted files and locks always ask first, even when the plain
+    // question is turned off: the files exist nowhere else.
+    if (changes.length > 0 || isLocked || this.confirmWorktreeRemoval) {
       this._showPopup({
         type: PopupType.DeleteWorktree,
         repository,
         worktreePath,
+        changes,
+        isLocked,
       })
     } else {
-      this._deleteWorktree(repository, worktreePath).catch(e =>
-        this.emitError(e)
-      )
+      await this._deleteWorktree(repository, worktreePath, false)
     }
   }
 
-  /** This shouldn't be called directly. See 'Dispatcher'. */
+  /**
+   * Deletes a worktree and its folder. Unless `discardChanges` is set, this
+   * asks first when the worktree has uncommitted files, since they may have
+   * appeared after the user was asked.
+   *
+   * This shouldn't be called directly. See 'Dispatcher'.
+   */
   public async _deleteWorktree(
     repository: Repository,
     worktreePath: string,
-    force?: boolean
+    discardChanges: boolean
   ): Promise<void> {
+    if (!discardChanges) {
+      const risks = await this.getWorktreeDeletionRisks(
+        repository,
+        worktreePath
+      )
+
+      if (risks.changes.length > 0) {
+        this._closePopup(PopupType.DeleteWorktree)
+        this._showPopup({
+          type: PopupType.DeleteWorktree,
+          repository,
+          worktreePath,
+          ...risks,
+        })
+        return
+      }
+    }
+
     const isDeletingCurrentWorktree = repository.path === worktreePath
     let originalWorktree: WorktreeEntry | null = null
 
@@ -6325,7 +6558,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
     }
 
     try {
-      await removeWorktree(repository.path, worktreePath, force)
+      await deleteWorktree(
+        repository.path,
+        worktreePath,
+        this.moveWorktreeFolderAside
+      )
     } catch (e) {
       this._closePopup(PopupType.DeleteWorktree)
       this._closePopup(PopupType.DeleteWorktreeFailed)
@@ -6341,6 +6578,43 @@ export class AppStore extends TypedBaseStore<IAppState> {
 
     await this._refreshWorktrees(repository)
     this.statsStore.increment('worktreeDeletedCount')
+  }
+
+  /**
+   * Moves the folder of a worktree that Git couldn't delete to the Trash. A
+   * move renames the folder, so it works even while a program still writes
+   * to it. Deletes the folder where there's no Trash to move it to.
+   */
+  private moveWorktreeFolderAside = async (path: string) => {
+    try {
+      await shell.moveItemToTrash(path)
+    } catch (e) {
+      log.warn(`Could not move '${path}' to the Trash, deleting it`, e)
+      await rm(path, { recursive: true, force: true, maxRetries: 5 })
+    }
+  }
+
+  /**
+   * Has Git forget the worktrees whose folders were deleted outside the app,
+   * such as in Finder, and reloads the list.
+   *
+   * This shouldn't be called directly. See 'Dispatcher'.
+   */
+  public async _refreshWorktreeList(repository: Repository): Promise<void> {
+    // When the selected worktree's own folder is gone, refreshing moves the
+    // repository to its main worktree first
+    if (!(await pathExists(repository.path))) {
+      await this._refreshRepository(repository)
+
+      const selected = this.selectedRepository
+      if (!(selected instanceof Repository) || selected.id !== repository.id) {
+        return
+      }
+      repository = selected
+    }
+
+    await pruneWorktrees(repository.path)
+    await this._refreshWorktrees(repository)
   }
 
   /** This shouldn't be called directly. See 'Dispatcher'. */
@@ -6445,6 +6719,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
   public _setCommitSummaryWidth(width: number): Promise<void> {
     this.commitSummaryWidth = { ...this.commitSummaryWidth, value: width }
     setNumber(commitSummaryWidthConfigKey, width)
+    this.commitSummaryWidthFraction = saveWidthFraction(
+      commitSummaryWidthFractionKey,
+      width,
+      window.innerWidth
+    )
     this.updateResizableConstraints()
     this.emitUpdate()
 
@@ -6457,6 +6736,11 @@ export class AppStore extends TypedBaseStore<IAppState> {
       value: defaultCommitSummaryWidth,
     }
     localStorage.removeItem(commitSummaryWidthConfigKey)
+    this.commitSummaryWidthFraction = saveWidthFraction(
+      commitSummaryWidthFractionKey,
+      defaultCommitSummaryWidth,
+      window.innerWidth
+    )
     this.updateResizableConstraints()
     this.emitUpdate()
 
@@ -8125,6 +8409,27 @@ export class AppStore extends TypedBaseStore<IAppState> {
     }
   }
 
+  /**
+   * The Review tab previews a pull request, so it shares the whitespace
+   * setting of the pull request preview.
+   *
+   * This shouldn't be called directly. See 'Dispatcher'.
+   */
+  public _setHideWhitespaceInBranchReviewDiff(
+    hideWhitespaceInDiff: boolean,
+    repository: Repository
+  ): Promise<void> {
+    setBoolean(hideWhitespaceInPullRequestDiffKey, hideWhitespaceInDiff)
+    this.hideWhitespaceInPullRequestDiff = hideWhitespaceInDiff
+    this.emitUpdate()
+
+    const { selectedFile } =
+      this.repositoryStateCache.get(repository).branchReviewState
+    return selectedFile === null
+      ? Promise.resolve()
+      : this._changeBranchReviewFileSelection(repository, selectedFile)
+  }
+
   public _setShowSideBySideDiff(showSideBySideDiff: boolean) {
     if (showSideBySideDiff !== this.showSideBySideDiff) {
       setShowSideBySideDiff(showSideBySideDiff)
@@ -9133,7 +9438,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       return
     }
 
-    const running = this.scriptRunner.getRunningRun(repository)
+    const running = this.scriptRunner.getRunningRun(repository, 'script')
     if (running !== undefined) {
       this.emitError(
         new Error(
@@ -9155,15 +9460,65 @@ export class AppStore extends TypedBaseStore<IAppState> {
     await this._showPopup({ type: PopupType.ScriptOutput, repository, runId })
   }
 
-  /** Stops the script running for the repository, if any. */
-  public _stopRepositoryScript(repository: Repository) {
-    this.scriptRunner.stop(repository)
+  /**
+   * Runs a command the user typed in the repository's folder, which for a
+   * worktree is the worktree's own folder, on its checked out branch. It
+   * runs in the background, and a banner says how it went when it's done.
+   */
+  public async _runRepositoryCommand(
+    repository: Repository,
+    command: string,
+    options?: { readonly showOutput?: boolean }
+  ): Promise<void> {
+    const trimmed = command.trim()
+    if (trimmed.length === 0) {
+      return
+    }
+
+    addRecentCommand(repository, trimmed)
+
+    const running = this.scriptRunner.getRunningRun(repository, 'command')
+    if (running !== undefined) {
+      this.emitError(
+        new Error(
+          `"${getScriptRunLabel(running)}" is still running in ${
+            repository.name
+          }. Stop it before running another command.`
+        )
+      )
+      return
+    }
+
+    let runId: number
+    try {
+      runId = await this.scriptRunner.start(
+        repository,
+        trimmed,
+        trimmed,
+        'command'
+      )
+    } catch (e) {
+      this.emitError(e)
+      return
+    }
+    this.lastScriptStatuses.set(runId, 'running')
+
+    if (options?.showOutput === true) {
+      await this._showPopup({ type: PopupType.ScriptOutput, repository, runId })
+    } else {
+      this.emitUpdate()
+    }
+  }
+
+  /** Stops a script or command running for the repository. */
+  public _stopRepositoryScript(repository: Repository, runId: number) {
+    this.scriptRunner.stop(repository, runId)
     return Promise.resolve()
   }
 
-  /** Forgets the finished runs for the repository. */
+  /** Forgets the finished script runs for the repository. */
   public _clearRepositoryScriptHistory(repository: Repository) {
-    this.scriptRunner.clearHistory(repository)
+    this.scriptRunner.clearHistory(repository, 'script')
     return Promise.resolve()
   }
 
@@ -9181,6 +9536,20 @@ export class AppStore extends TypedBaseStore<IAppState> {
           continue
         }
 
+        const repository = this.repositories.find(
+          (r): r is Repository =>
+            r instanceof Repository && r.id === repositoryId
+        )
+        if (repository === undefined) {
+          continue
+        }
+
+        // The run may have changed the repository, such as a version bump
+        // that commits and tags, so show what it did
+        this._refreshRepository(repository).catch(e =>
+          log.error(`Could not refresh ${repository.name} after a run`, e)
+        )
+
         // The run just finished. If its output isn't on screen let the user
         // know with a banner.
         const popup = this.popupManager.currentPopup
@@ -9191,19 +9560,13 @@ export class AppStore extends TypedBaseStore<IAppState> {
           (popup.runId === undefined || popup.runId === run.id)
 
         if (!outputVisible) {
-          const repository = this.repositories.find(
-            (r): r is Repository =>
-              r instanceof Repository && r.id === repositoryId
-          )
-          if (repository !== undefined) {
-            this.currentBanner = {
-              type: BannerType.ScriptFinished,
-              repository,
-              runId: run.id,
-              scriptName: run.scriptName,
-              status: run.status,
-              exitCode: run.exitCode,
-            }
+          this.currentBanner = {
+            type: BannerType.ScriptFinished,
+            repository,
+            runId: run.id,
+            scriptName: getScriptRunLabel(run),
+            status: run.status,
+            exitCode: run.exitCode,
           }
         }
       }
@@ -10623,6 +10986,208 @@ export class AppStore extends TypedBaseStore<IAppState> {
     }
 
     this._initializePullRequestPreview(repository, baseBranch, tip.branch)
+  }
+
+  /**
+   * Load the files the current branch changes since it left the base branch,
+   * and the diff of the selected file.
+   *
+   * This shouldn't be called directly. See 'Dispatcher'.
+   */
+  public async _loadBranchReview(repository: Repository): Promise<void> {
+    const loadId = (this.branchReviewLoadIds.get(repository.hash) ?? 0) + 1
+    this.branchReviewLoadIds.set(repository.hash, loadId)
+    const isStale = () =>
+      this.branchReviewLoadIds.get(repository.hash) !== loadId
+
+    const { branchesState, branchReviewState } =
+      this.repositoryStateCache.get(repository)
+    const { tip } = branchesState
+    const { includeUncommitted, selectedBaseBranch } = branchReviewState
+
+    const setStatus = (
+      status: BranchReviewStatus,
+      baseBranch: Branch | null
+    ) => {
+      this.repositoryStateCache.updateBranchReviewState(repository, () => ({
+        status,
+        baseBranch,
+        baseRef: null,
+        mergeBase: null,
+        commitCount: 0,
+        changesetData: { files: [], linesAdded: 0, linesDeleted: 0 },
+        selectedFile: null,
+        diff: null,
+      }))
+      this.emitUpdate()
+    }
+
+    const headSHA =
+      tip.kind === TipState.Valid
+        ? tip.branch.tip.sha
+        : tip.kind === TipState.Detached
+        ? tip.currentSha
+        : null
+
+    if (headSHA === null) {
+      setStatus(BranchReviewStatus.NoCommits, null)
+      return
+    }
+
+    // Prefer the default branch of the parent repository when contributing to
+    // a fork, since that's where a pull request would go.
+    const baseBranch =
+      selectedBaseBranch ??
+      branchesState.upstreamDefaultBranch ??
+      branchesState.defaultBranch
+
+    if (baseBranch === null) {
+      setStatus(BranchReviewStatus.NoBaseBranch, null)
+      return
+    }
+
+    // A local copy of the base branch can lag behind the remote, so compare
+    // against its upstream when there is one.
+    const candidateRefs =
+      baseBranch.type === BranchType.Local && baseBranch.upstream !== null
+        ? [baseBranch.upstream, baseBranch.name]
+        : [baseBranch.name]
+
+    const gitStore = this.gitStoreCache.get(repository)
+    const result = await gitStore.performFailableOperation(async () => {
+      const base = await getBranchReviewBase(repository, candidateRefs)
+      if (base === null) {
+        return null
+      }
+
+      const [commitCount, changesetData] = await Promise.all([
+        getBranchReviewCommitCount(repository, base.mergeBase),
+        getBranchReviewChangedFiles(
+          repository,
+          base.mergeBase,
+          headSHA,
+          includeUncommitted
+        ),
+      ])
+
+      return { base, commitCount, changesetData }
+    })
+
+    if (isStale() || result === undefined) {
+      return
+    }
+
+    if (result === null) {
+      setStatus(BranchReviewStatus.UnrelatedHistories, baseBranch)
+      return
+    }
+
+    const { base, commitCount, changesetData } = result
+    const { files } = changesetData
+
+    // Keep the selected file across refreshes as long as it's still changed
+    const previousPath =
+      this.repositoryStateCache.get(repository).branchReviewState.selectedFile
+        ?.path
+    const selectedFile =
+      files.find(f => f.path === previousPath) ?? files.at(0) ?? null
+
+    this.repositoryStateCache.updateBranchReviewState(repository, state => ({
+      status: BranchReviewStatus.Loaded,
+      baseBranch,
+      baseRef: base.ref,
+      mergeBase: base.mergeBase,
+      commitCount,
+      changesetData,
+      selectedFile,
+      // Keep showing the previous diff of the same file while the new one
+      // loads, so a refresh doesn't flash an empty diff
+      diff: selectedFile?.path === previousPath ? state.diff : null,
+    }))
+    this.emitUpdate()
+
+    if (selectedFile !== null) {
+      await this._changeBranchReviewFileSelection(repository, selectedFile)
+    }
+  }
+
+  /** This shouldn't be called directly. See 'Dispatcher'. */
+  public async _changeBranchReviewFileSelection(
+    repository: Repository,
+    file: CommittedFileChange
+  ): Promise<void> {
+    const { branchReviewState } = this.repositoryStateCache.get(repository)
+    const { mergeBase, selectedFile } = branchReviewState
+
+    if (mergeBase === null) {
+      return
+    }
+
+    if (selectedFile !== file) {
+      this.repositoryStateCache.updateBranchReviewState(repository, () => ({
+        selectedFile: file,
+        diff: null,
+      }))
+      this.emitUpdate()
+    }
+
+    const diff =
+      (await this.gitStoreCache
+        .get(repository)
+        .performFailableOperation(() =>
+          getBranchReviewDiff(
+            repository,
+            file,
+            mergeBase,
+            this.hideWhitespaceInPullRequestDiff
+          )
+        )) ?? null
+
+    const stateAfterLoad =
+      this.repositoryStateCache.get(repository).branchReviewState
+
+    // The user picked another file, or the review reloaded, while the diff
+    // was loading
+    if (
+      stateAfterLoad.selectedFile !== file ||
+      stateAfterLoad.mergeBase !== mergeBase
+    ) {
+      return
+    }
+
+    this.repositoryStateCache.updateBranchReviewState(repository, () => ({
+      diff,
+    }))
+    this.emitUpdate()
+  }
+
+  /** This shouldn't be called directly. See 'Dispatcher'. */
+  public _changeBranchReviewBaseBranch(
+    repository: Repository,
+    baseBranch: Branch
+  ): Promise<void> {
+    this.repositoryStateCache.updateBranchReviewState(repository, () => ({
+      selectedBaseBranch: baseBranch,
+      status: BranchReviewStatus.Loading,
+    }))
+    this.emitUpdate()
+
+    return this._loadBranchReview(repository)
+  }
+
+  /** This shouldn't be called directly. See 'Dispatcher'. */
+  public _setBranchReviewIncludeUncommitted(
+    repository: Repository,
+    includeUncommitted: boolean
+  ): Promise<void> {
+    setBoolean(branchReviewIncludeUncommittedKey, includeUncommitted)
+    this.repositoryStateCache.updateBranchReviewState(repository, () => ({
+      includeUncommitted,
+      status: BranchReviewStatus.Loading,
+    }))
+    this.emitUpdate()
+
+    return this._loadBranchReview(repository)
   }
 
   private setupPRMergeTreePromise(

@@ -39,11 +39,12 @@ export function generateWorktreeContextMenuItems(
 
   items.push({ type: 'separator' })
 
+  // Deleting asks first when the worktree is locked, then overrides the lock
   if (onRemoveWorktree !== undefined) {
     items.push({
       label: 'Delete…',
       action: () => onRemoveWorktree(path),
-      enabled: !isMainWorktree && !isLocked,
+      enabled: !isMainWorktree,
     })
   }
 

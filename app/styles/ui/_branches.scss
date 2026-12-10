@@ -211,6 +211,59 @@
       text-align: right;
       white-space: nowrap;
     }
+
+    // Marks a local branch whose remote branch was deleted
+    .deleted-on-remote {
+      display: flex;
+      flex-shrink: 0;
+      margin-right: var(--spacing-half);
+      color: var(--text-secondary-color);
+    }
+  }
+}
+
+// Deletes the local branches whose remote branch was deleted, above the
+// row with the merge button
+.clean-up-branches-row {
+  display: flex;
+  flex-direction: column;
+  border-top: var(--base-border);
+  padding: var(--spacing) var(--spacing) 0;
+
+  & + .merge-button-row {
+    border-top: none;
+  }
+
+  .clean-up-branches-button.button-component {
+    align-self: auto;
+
+    .icon {
+      margin-right: var(--spacing-half);
+    }
+  }
+}
+
+#clean-up-branches {
+  width: 450px;
+
+  .clean-up-branches-list {
+    max-height: 300px;
+    overflow-y: auto;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+
+    li {
+      display: flex;
+      flex-direction: column;
+      padding: var(--spacing-third) 0;
+    }
+
+    .not-on-remote {
+      margin-left: 20px; // Lines up with the checkbox label
+      color: var(--text-secondary-color);
+      font-size: var(--font-size-sm);
+    }
   }
 }
 

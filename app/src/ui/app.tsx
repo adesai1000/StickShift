@@ -228,12 +228,18 @@ import { AddWorktreeDialog } from './worktrees/add-worktree-dialog'
 import { RenameWorktreeDialog } from './worktrees/rename-worktree-dialog'
 import { DeleteWorktreeDialog } from './worktrees/delete-worktree-dialog'
 import { DeleteWorktreeFailedDialog } from './worktrees/delete-worktree-failed-dialog'
+import { CleanUpBranchesDialog } from './branches/clean-up-branches-dialog'
 import { WorktreeEntry } from '../models/worktree'
 import { shouldShowWorktreeDropdown } from '../lib/worktree-dropdown'
 import { RunScriptDropdown } from './toolbar/run-script-dropdown'
 import { ScriptOutputDialog } from './scripts/script-output-dialog'
 import { ConfirmRunScriptDialog } from './scripts/confirm-run-script-dialog'
-import { getScriptsToolbarButtonVisible } from '../lib/scripts/repository-scripts'
+import {
+  getCommandToolbarButtonVisible,
+  getScriptsToolbarButtonVisible,
+} from '../lib/scripts/repository-scripts'
+import { ScriptRunKind } from '../lib/scripts/script-runner'
+import { RunCommandDropdown } from './toolbar/run-command-dropdown'
 import { ClaudeCodeToolbarButton } from './claude-code/claude-code-toolbar-button'
 import { ClaudeCodeLayout } from './claude-code/claude-code-layout'
 import { getClaudeCodeToolbarButtonVisible } from '../lib/claude-code/claude-code-settings'
@@ -480,6 +486,8 @@ export class App extends React.Component<IAppProps, IAppState> {
         return this.showChanges(true)
       case 'show-history':
         return this.showHistory(true)
+      case 'show-review':
+        return this.showReview()
       case 'choose-repository':
         return this.chooseRepository()
       case 'add-local-repository':
@@ -953,6 +961,20 @@ export class App extends React.Component<IAppProps, IAppState> {
     if (shouldFocusChanges) {
       this.repositoryViewRef.current?.setFocusChangesNeeded()
     }
+  }
+
+  private async showReview() {
+    const state = this.state.selectedState
+    if (state == null || state.type !== SelectionType.Repository) {
+      return
+    }
+
+    this.props.dispatcher.closeCurrentFoldout()
+
+    await this.props.dispatcher.changeRepositorySection(
+      state.repository,
+      RepositorySectionTab.Review
+    )
   }
 
   private chooseRepository() {
@@ -3023,6 +3045,8 @@ export class App extends React.Component<IAppProps, IAppState> {
             key="delete-worktree"
             repository={popup.repository}
             worktreePath={popup.worktreePath}
+            changes={popup.changes}
+            isLocked={popup.isLocked}
             askForConfirmationOnWorktreeRemoval={
               this.state.askForConfirmationOnWorktreeRemoval
             }
@@ -3066,6 +3090,18 @@ export class App extends React.Component<IAppProps, IAppState> {
           />
         )
       }
+      case PopupType.CleanUpBranches: {
+        return (
+          <CleanUpBranchesDialog
+            key="clean-up-branches"
+            dispatcher={this.props.dispatcher}
+            repository={popup.repository}
+            branches={popup.branches}
+            remoteDisplayName={popup.remoteDisplayName}
+            onDismissed={onPopupDismissedFn}
+          />
+        )
+      }
       case PopupType.ConfirmRunScript: {
         const { repository, scriptName, command } = popup
         return (
@@ -3094,9 +3130,13 @@ export class App extends React.Component<IAppProps, IAppState> {
   private onDeleteWorkTree = (
     repository: Repository,
     worktreePath: string,
-    force?: boolean
+    discardChanges: boolean
   ) => {
-    return this.props.dispatcher.deleteWorktree(repository, worktreePath, force)
+    return this.props.dispatcher.deleteWorktree(
+      repository,
+      worktreePath,
+      discardChanges
+    )
   }
 
   private onConfirmWorktreeRemovalChanged = (value: boolean) => {
@@ -3862,11 +3902,64 @@ export class App extends React.Component<IAppProps, IAppState> {
         key={`run-script-${repository.hash}`}
         dispatcher={this.props.dispatcher}
         repository={repository}
-        runs={this.state.scriptRuns.get(repository.id) ?? []}
+        runs={this.getScriptRuns(repository, 'script')}
         isOpen={isOpen}
         onDropDownStateChanged={this.onRunScriptDropdownStateChanged}
         enableFocusTrap={this.state.currentPopup === null}
         runScriptDropdownWidth={this.state.runScriptDropdownWidth}
+      />
+    )
+  }
+
+  /** The repository's runs of one kind, newest first */
+  private getScriptRuns(repository: Repository, kind: ScriptRunKind) {
+    return (this.state.scriptRuns.get(repository.id) ?? []).filter(
+      r => r.kind === kind
+    )
+  }
+
+  private onRunCommandDropdownStateChanged = (newState: DropdownState) => {
+    if (newState === 'open') {
+      this.props.dispatcher.showFoldout({ type: FoldoutType.RunCommand })
+    } else {
+      this.props.dispatcher.closeFoldout(FoldoutType.RunCommand)
+    }
+  }
+
+  /**
+   * The button that runs a typed command in the selected repository's
+   * folder, which for a worktree is the worktree's own folder
+   */
+  private renderRunCommandToolbarButton(): JSX.Element | null {
+    if (!getCommandToolbarButtonVisible()) {
+      return null
+    }
+
+    const selection = this.state.selectedState
+    if (
+      selection == null ||
+      selection.type !== SelectionType.Repository ||
+      selection.repository.missing
+    ) {
+      return null
+    }
+
+    const { repository, state } = selection
+    const { tip } = state.branchesState
+    const currentFoldout = this.state.currentFoldout
+    const isOpen =
+      currentFoldout !== null && currentFoldout.type === FoldoutType.RunCommand
+
+    return (
+      <RunCommandDropdown
+        key={`run-command-${repository.hash}`}
+        dispatcher={this.props.dispatcher}
+        repository={repository}
+        branchName={tip.kind === TipState.Valid ? tip.branch.name : null}
+        runs={this.getScriptRuns(repository, 'command')}
+        isOpen={isOpen}
+        onDropDownStateChanged={this.onRunCommandDropdownStateChanged}
+        enableFocusTrap={this.state.currentPopup === null}
       />
     )
   }
@@ -4047,6 +4140,7 @@ export class App extends React.Component<IAppProps, IAppState> {
         {this.renderBranchToolbarButton()}
         {this.renderRunScriptToolbarButton()}
         {this.renderPushPullToolbarButton()}
+        {this.renderRunCommandToolbarButton()}
         {this.renderClaudeCodeToolbarButton()}
       </Toolbar>
     )
@@ -4098,6 +4192,9 @@ export class App extends React.Component<IAppProps, IAppState> {
           imageDiffType={state.imageDiffType}
           hideWhitespaceInChangesDiff={state.hideWhitespaceInChangesDiff}
           hideWhitespaceInHistoryDiff={state.hideWhitespaceInHistoryDiff}
+          hideWhitespaceInBranchReviewDiff={
+            state.hideWhitespaceInPullRequestDiff
+          }
           showDiffCheckMarks={state.showDiffCheckMarks}
           preferAbsoluteDates={state.preferAbsoluteDates}
           showSideBySideDiff={state.showSideBySideDiff}

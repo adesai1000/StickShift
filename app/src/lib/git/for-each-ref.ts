@@ -18,6 +18,8 @@ export async function getBranches(
     fullName: '%(refname)',
     shortName: '%(refname:short)',
     upstreamShortName: '%(upstream:short)',
+    // `[gone]` once a fetch with --prune removed the upstream branch
+    upstreamTrack: '%(upstream:track)',
     sha: '%(objectname)',
     symRef: '%(symref)',
   })
@@ -57,7 +59,16 @@ export async function getBranches(
     const upstream =
       ref.upstreamShortName.length > 0 ? ref.upstreamShortName : null
 
-    branches.push(new Branch(ref.shortName, upstream, tip, type, ref.fullName))
+    branches.push(
+      new Branch(
+        ref.shortName,
+        upstream,
+        tip,
+        type,
+        ref.fullName,
+        upstream !== null && ref.upstreamTrack === '[gone]'
+      )
+    )
   }
 
   return branches

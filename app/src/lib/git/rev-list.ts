@@ -214,3 +214,22 @@ export async function doMergeCommitsExistAfterCommit(
     successExitCodes: new Set([0, 128]),
   }).then(x => x.stdout.length > 0)
 }
+
+/**
+ * The number of commits on a local branch that no remote-tracking branch
+ * has. Deleting the branch would leave them on this computer only, in the
+ * reflog.
+ */
+export async function getCountOfCommitsNotOnRemotes(
+  repository: Repository,
+  branchName: string
+): Promise<number> {
+  const result = await git(
+    ['rev-list', '--count', `refs/heads/${branchName}`, '--not', '--remotes'],
+    repository.path,
+    'getCountOfCommitsNotOnRemotes'
+  )
+
+  const count = parseInt(result.stdout.trim(), 10)
+  return isNaN(count) ? 0 : count
+}
