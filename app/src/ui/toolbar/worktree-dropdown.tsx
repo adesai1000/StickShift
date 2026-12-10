@@ -216,6 +216,7 @@ export class WorktreeDropdown extends React.Component<
         maximumWidth={this.props.worktreeDropdownWidth.max}
         minimumWidth={this.props.worktreeDropdownWidth.min}
         description="Current worktree dropdown button"
+        resizesNeighbor={true}
       >
         {toolbarDropdown}
       </Resizable>

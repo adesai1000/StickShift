@@ -25,6 +25,9 @@
     display: flex;
     flex-direction: row;
     flex-shrink: 0;
+    // Fills its resize wrapper, which is as wide as the sidebar
+    flex-grow: 1;
+    min-height: 0;
 
     & > :last-child {
       // Redundant when `.resizable` is used, remove when
@@ -116,5 +119,15 @@
       width: 10px;
       margin-left: var(--spacing-third);
     }
+  }
+}
+
+// The last buttons keep the width the user dragged them to, but can still
+// shrink when the window is too narrow, rather than running off its edge
+#desktop-app-toolbar {
+  #run-command-button-resizable,
+  #claude-code-button-resizable {
+    flex-shrink: 1;
+    min-width: 0;
   }
 }

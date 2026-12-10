@@ -52,6 +52,8 @@
 .branches-container-panel {
   display: flex;
   flex: 1;
+  // Let the list give up room, so the buttons below it always fit
+  min-height: 0;
 }
 
 .pull-request-tab {
@@ -223,10 +225,12 @@
 }
 
 // Deletes the local branches whose remote branch was deleted, above the
-// row with the merge button
+// row with the merge button. As wide as the merge button, and a label too
+// long for it ends in an ellipsis rather than being cut off.
 .clean-up-branches-row {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   border-top: var(--base-border);
   padding: var(--spacing) var(--spacing) 0;
 
@@ -235,11 +239,57 @@
   }
 
   .clean-up-branches-button.button-component {
-    align-self: auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 0;
+    max-width: 100%;
 
     .icon {
+      flex-shrink: 0;
       margin-right: var(--spacing-half);
     }
+  }
+
+  .clean-up-branches-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
+
+// The merge button's row stays whole at the bottom of the list too
+.branches-container .merge-button-row {
+  flex-shrink: 0;
+}
+
+// A section header, which collapses or expands the section
+.branches-list .branch-group-header {
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-half);
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: var(--font-weight-semibold);
+  text-align: left;
+  cursor: pointer;
+
+  .branch-group-chevron {
+    flex-shrink: 0;
+    color: var(--text-secondary-color);
+  }
+
+  .branch-group-count {
+    margin-left: auto;
+    color: var(--text-secondary-color);
+    font-size: var(--font-size-sm);
+    font-weight: normal;
   }
 }
 

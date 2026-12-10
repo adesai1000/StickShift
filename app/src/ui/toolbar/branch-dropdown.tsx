@@ -250,6 +250,7 @@ export class BranchDropdown extends React.Component<IBranchDropdownProps> {
           maximumWidth={this.props.branchDropdownWidth.max}
           minimumWidth={this.props.branchDropdownWidth.min}
           description="Current branch dropdown button"
+          resizesNeighbor={true}
         >
           <ToolbarDropdown
             className="branch-button"

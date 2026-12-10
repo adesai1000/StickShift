@@ -240,6 +240,7 @@ import {
 } from '../lib/scripts/repository-scripts'
 import { ScriptRunKind } from '../lib/scripts/script-runner'
 import { RunCommandDropdown } from './toolbar/run-command-dropdown'
+import { Resizable } from './resizable'
 import { ClaudeCodeToolbarButton } from './claude-code/claude-code-toolbar-button'
 import { ClaudeCodeLayout } from './claude-code/claude-code-layout'
 import { getClaudeCodeToolbarButtonVisible } from '../lib/claude-code/claude-code-settings'
@@ -4129,13 +4130,25 @@ export class App extends React.Component<IAppProps, IAppState> {
       return null
     }
 
-    const width = clamp(this.state.sidebarWidth)
+    const { sidebarWidth } = this.state
 
+    // The repository button is as wide as the sidebar, so resizing it from
+    // the toolbar resizes the sidebar too
     return (
       <Toolbar id="desktop-app-toolbar">
-        <div className="sidebar-section" style={{ width }}>
-          {this.renderRepositoryToolbarButton()}
-        </div>
+        <Resizable
+          width={clamp(sidebarWidth)}
+          minimumWidth={sidebarWidth.min}
+          maximumWidth={sidebarWidth.max}
+          onResize={this.onToolbarSidebarResize}
+          onReset={this.onToolbarSidebarReset}
+          description="Repository button and sidebar"
+          resizesNeighbor={true}
+        >
+          <div className="sidebar-section">
+            {this.renderRepositoryToolbarButton()}
+          </div>
+        </Resizable>
         {this.renderWorktreeToolbarButton()}
         {this.renderBranchToolbarButton()}
         {this.renderRunScriptToolbarButton()}
@@ -4144,6 +4157,14 @@ export class App extends React.Component<IAppProps, IAppState> {
         {this.renderClaudeCodeToolbarButton()}
       </Toolbar>
     )
+  }
+
+  private onToolbarSidebarResize = (width: number) => {
+    this.props.dispatcher.setSidebarWidth(width)
+  }
+
+  private onToolbarSidebarReset = () => {
+    this.props.dispatcher.resetSidebarWidth()
   }
 
   private renderRepository() {

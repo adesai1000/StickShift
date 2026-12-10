@@ -738,11 +738,15 @@ function createStateUpdate<T extends IFilterListItem, GroupIdentifier>(
 
     groupIndices.push(idx)
 
-    if (props.renderGroupHeader && group.showHeader !== false) {
+    const hasHeader = props.renderGroupHeader && group.showHeader !== false
+    if (hasHeader) {
       groupRows.push({ kind: 'group', identifier: group.identifier })
     }
 
-    for (const { item, matches } of items) {
+    // A collapsed group keeps its header, so it can be opened again, unless
+    // a filter is typed
+    const isCollapsed = hasHeader && group.isCollapsed === true && !filter
+    for (const { item, matches } of isCollapsed ? [] : items) {
       if (selectedItem && item.id === selectedItem.id) {
         selectedRow = {
           section,

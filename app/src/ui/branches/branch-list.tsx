@@ -20,9 +20,13 @@ import { generateBranchContextMenuItems } from './branch-list-item-context-menu'
 import {
   BranchSortOrder,
   getBranchSortOrder,
+  getCollapsedBranchGroups,
   getPinnedBranches,
+  toggleCollapsedBranchGroup,
   togglePinnedBranch,
 } from '../../lib/branches/branch-preferences'
+import { Octicon } from '../octicons'
+import * as octicons from '../octicons/octicons.generated'
 import { showContextualMenu } from '../../lib/menu-item'
 import { SectionFilterList } from '../lib/section-filter-list'
 import memoizeOne from 'memoize-one'
@@ -153,10 +157,50 @@ interface IBranchListProps {
   readonly isRefreshing?: boolean
 }
 
+interface IBranchGroupHeaderProps {
+  readonly identifier: BranchGroupIdentifier
+  readonly label: string
+  readonly isCollapsed: boolean
+
+  /** How many branches the section holds, shown while it's collapsed */
+  readonly count: number
+
+  readonly onToggle: (identifier: BranchGroupIdentifier) => void
+}
+
+/** A section's header, which collapses or expands the section */
+class BranchGroupHeader extends React.Component<IBranchGroupHeaderProps> {
+  public render() {
+    const { label, isCollapsed, count } = this.props
+
+    return (
+      <button
+        type="button"
+        className="branches-list-content filter-list-group-header branch-group-header"
+        aria-expanded={!isCollapsed}
+        onClick={this.onClick}
+      >
+        <Octicon
+          className="branch-group-chevron"
+          symbol={isCollapsed ? octicons.chevronRight : octicons.chevronDown}
+        />
+        <span className="branch-group-label">{label}</span>
+        {isCollapsed && <span className="branch-group-count">{count}</span>}
+      </button>
+    )
+  }
+
+  private onClick = () => {
+    this.props.onToggle(this.props.identifier)
+  }
+}
+
 interface IBranchListState {
   readonly commitAuthorDates: ReadonlyMap<string, Date>
   /** Names of the branches pinned in this repository */
   readonly pinnedBranchNames: ReadonlySet<string>
+  /** The sections of the list the user collapsed */
+  readonly collapsedGroups: ReadonlySet<string>
   readonly sortOrder: BranchSortOrder
 }
 
@@ -169,7 +213,17 @@ export class BranchList extends React.Component<
 > {
   private branchFilterList: SectionFilterList<IBranchListItem> | null = null
 
-  private getGroups = memoizeOne(groupBranches)
+  private getBranchGroups = memoizeOne(groupBranches)
+  private getGroups = memoizeOne(
+    (
+      groups: ReturnType<typeof groupBranches>,
+      collapsedGroups: ReadonlySet<string>
+    ) =>
+      groups.map(g => ({
+        ...g,
+        isCollapsed: collapsedGroups.has(g.identifier),
+      }))
+  )
   private getSelectedItem = memoizeOne(
     (groups: ReturnType<typeof groupBranches>, selectedBranch: Branch | null) =>
       groups
@@ -201,7 +255,11 @@ export class BranchList extends React.Component<
   }
 
   private get groups() {
-    return this.getGroups(
+    return this.getGroups(this.branchGroups, this.state.collapsedGroups)
+  }
+
+  private get branchGroups() {
+    return this.getBranchGroups(
       this.props.defaultBranch,
       this.props.currentBranch,
       this.props.allBranches,
@@ -221,6 +279,7 @@ export class BranchList extends React.Component<
     this.state = {
       commitAuthorDates: new Map<string, Date>(),
       pinnedBranchNames: getPinnedBranches(props.repository),
+      collapsedGroups: getCollapsedBranchGroups(),
       sortOrder: getBranchSortOrder(),
     }
   }
@@ -408,12 +467,28 @@ export class BranchList extends React.Component<
 
   private renderGroupHeader = (label: string) => {
     const identifier = this.parseHeader(label)
+    if (identifier === null) {
+      return null
+    }
 
-    return identifier !== null ? (
-      <div className="branches-list-content filter-list-group-header">
-        {this.getGroupLabel(identifier)}
-      </div>
-    ) : null
+    const group = this.groups.find(g => g.identifier === identifier)
+
+    return (
+      <BranchGroupHeader
+        identifier={identifier}
+        label={this.getGroupLabel(identifier)}
+        // A filter shows every matching branch, collapsed or not
+        isCollapsed={
+          group?.isCollapsed === true && this.props.filterText.length === 0
+        }
+        count={group?.items.length ?? 0}
+        onToggle={this.onToggleGroup}
+      />
+    )
+  }
+
+  private onToggleGroup = (identifier: BranchGroupIdentifier) => {
+    this.setState({ collapsedGroups: toggleCollapsedBranchGroup(identifier) })
   }
 
   private getGroupLabel(identifier: BranchGroupIdentifier) {

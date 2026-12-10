@@ -425,6 +425,7 @@ export class RunScriptDropdown extends React.Component<
         maximumWidth={runScriptDropdownWidth.max}
         minimumWidth={runScriptDropdownWidth.min}
         description="Run script dropdown button"
+        resizesNeighbor={true}
       >
         {toolbarDropdown}
       </Resizable>

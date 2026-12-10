@@ -2973,10 +2973,12 @@ export class AppStore extends TypedBaseStore<IAppState> {
       (showWorktreeDropdown ? clamp(this.worktreeDropdownWidth) : 0) -
       (showRunScriptDropdown ? defaultRunScriptDropdownWidth : 0) -
       defaultPushPullButtonWidth
-    const minimumBranchDropdownWidth =
-      defaultBranchDropdownWidth > available / numButtons
-        ? available / numButtons - 10
-        : defaultBranchDropdownWidth
+    // As narrow as the other toolbar buttons can go, so dragging the edge it
+    // shares with a neighbor can make it smaller
+    const minimumBranchDropdownWidth = Math.min(
+      available / numButtons - 10,
+      170
+    )
     this.branchDropdownWidth = constrain(
       this.branchDropdownWidth,
       minimumBranchDropdownWidth,
@@ -3000,10 +3002,7 @@ export class AppStore extends TypedBaseStore<IAppState> {
       clamp(this.branchDropdownWidth) -
       (showWorktreeDropdown ? clamp(this.worktreeDropdownWidth) : 0) -
       (showRunScriptDropdown ? clamp(this.runScriptDropdownWidth) : 0)
-    const minimumPushPullToolBarWidth =
-      defaultPushPullButtonWidth > available / numButtons
-        ? available / numButtons
-        : defaultPushPullButtonWidth
+    const minimumPushPullToolBarWidth = Math.min(available / numButtons, 170)
     this.pushPullButtonWidth = constrain(
       this.pushPullButtonWidth,
       minimumPushPullToolBarWidth,

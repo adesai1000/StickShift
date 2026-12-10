@@ -9,6 +9,12 @@ export const DefaultMinWidth = 200
  * determining whether the resizable is focused. */
 export const resizableComponentClass = 'resizable-component'
 
+/**
+ * The resizable each root element belongs to, so that a resizable can find
+ * the one right after it on screen and resize the two together
+ */
+const resizablesByElement = new WeakMap<Element, Resizable>()
+
 export enum ResizeDirection {
   Increase = 'Increase',
   Decrease = 'Decrease',
@@ -33,6 +39,10 @@ export class Resizable extends React.Component<
   private resizeContainer: HTMLDivElement | null = null
   private startWidth: number | null = null
   private startX: number | null = null
+
+  /** The resizable after this one that a drag resizes too, and its width */
+  private neighbor: Resizable | null = null
+  private neighborStartWidth = 0
 
   public constructor(props: IResizableProps) {
     super(props)
@@ -66,6 +76,12 @@ export class Resizable extends React.Component<
     this.startX = e.clientX
     this.startWidth = this.getCurrentWidth()
 
+    const next = this.props.resizesNeighbor
+      ? this.resizeContainer?.nextElementSibling
+      : null
+    this.neighbor = (next && resizablesByElement.get(next)) ?? null
+    this.neighborStartWidth = this.neighbor?.getCurrentWidth() ?? 0
+
     document.addEventListener('mousemove', this.handleDragMove)
     document.addEventListener('mouseup', this.handleDragStop)
 
@@ -81,16 +97,29 @@ export class Resizable extends React.Component<
     }
 
     const deltaX = e.clientX - this.startX
-    const newWidth = this.startWidth + deltaX
 
     this.updateResizeMessage(
       deltaX > 0 ? ResizeDirection.Increase : ResizeDirection.Decrease
     )
-    this.props.onResize(this.clampWidth(newWidth))
+
+    const width = this.clampWidth(this.startWidth + deltaX)
+    this.props.onResize(width)
+
+    // The handle is the edge the two share, so the neighbor gives up what
+    // this one gains, or takes what it gives up, as far as the neighbor's
+    // own limits go. Past them, the buttons after it move along.
+    const neighbor = this.neighbor
+    if (neighbor !== null) {
+      neighbor.props.onResize(
+        neighbor.clampWidth(this.neighborStartWidth - (width - this.startWidth))
+      )
+    }
+
     e.preventDefault()
   }
 
   private unsubscribeFromGlobalEvents() {
+    this.neighbor = null
     document.removeEventListener('mousemove', this.handleDragMove)
     document.removeEventListener('mouseup', this.handleDragStop)
   }
@@ -146,6 +175,13 @@ export class Resizable extends React.Component<
    * to resize the active resizable
    */
   private onResizableRef = (ref: HTMLDivElement | null) => {
+    if (this.resizeContainer !== null) {
+      resizablesByElement.delete(this.resizeContainer)
+    }
+    if (ref !== null) {
+      resizablesByElement.set(ref, this)
+    }
+
     if (ref === null) {
       this.resizeContainer?.removeEventListener(
         'increase-active-resizable-width',
@@ -237,6 +273,14 @@ export interface IResizableProps {
 
   /** The optional ID for the root element. */
   readonly id?: string
+
+  /**
+   * Whether the handle is the edge shared with the resizable right after this
+   * one, such as the next toolbar button. Dragging it then grows one and
+   * shrinks the other, so either button can be resized from either side.
+   * Without a resizable after it, the handle resizes this one alone.
+   */
+  readonly resizesNeighbor?: boolean
 
   /** Used to describe which resizable was updated to screen reader users */
   readonly description: string

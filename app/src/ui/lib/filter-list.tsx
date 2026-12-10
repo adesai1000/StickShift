@@ -34,6 +34,13 @@ export interface IFilterListGroup<
   /** Whether to render this group's header. Defaults to true. */
   readonly showHeader?: boolean
 
+  /**
+   * Whether the user collapsed the group, so that only its header shows.
+   * Typing in the filter shows its matching items anyway, so collapsing
+   * never hides a search result.
+   */
+  readonly isCollapsed?: boolean
+
   /** The items in the group. */
   readonly items: ReadonlyArray<Item>
 }

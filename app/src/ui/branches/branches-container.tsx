@@ -232,15 +232,16 @@ export class BranchesContainer extends React.Component<
         } deleted on ${remote}…`
 
     return (
-      <Row className="clean-up-branches-row">
+      <div className="clean-up-branches-row">
         <Button
           className="clean-up-branches-button"
           onClick={this.onCleanUpBranches}
+          tooltip={label}
         >
           <Octicon className="icon" symbol={octicons.trash} />
-          {label}
+          <span className="clean-up-branches-label">{label}</span>
         </Button>
-      </Row>
+      </div>
     )
   }
 

@@ -18,6 +18,13 @@ import { LinkButton } from '../lib/link-button'
 import { TextBox } from '../lib/text-box'
 import { showContextualMenu } from '../../lib/menu-item'
 import { TooltippedContent } from '../lib/tooltipped-content'
+import { Resizable } from '../resizable'
+import {
+  getToolbarButtonWidth,
+  resetToolbarButtonWidth,
+  runCommandButtonWidth,
+  setToolbarButtonWidth,
+} from '../../lib/toolbar-button-width'
 
 /** The foldout's width, which fits a typical command and its folder */
 const foldoutWidth = 420
@@ -49,6 +56,9 @@ interface IRunCommandDropdownState {
    * the box holds what the user typed
    */
   readonly recentIndex: number | null
+
+  /** The button's width, which the user can drag to change */
+  readonly width: number
 }
 
 interface IRecentCommandItemProps {
@@ -125,7 +135,18 @@ export class RunCommandDropdown extends React.Component<
       command: '',
       recentCommands: getRecentCommands(props.repository),
       recentIndex: null,
+      width: getToolbarButtonWidth(runCommandButtonWidth),
     }
+  }
+
+  private onResize = (width: number) => {
+    setToolbarButtonWidth(runCommandButtonWidth, width)
+    this.setState({ width })
+  }
+
+  private onResetWidth = () => {
+    resetToolbarButtonWidth(runCommandButtonWidth)
+    this.setState({ width: runCommandButtonWidth.default })
   }
 
   public componentDidUpdate(prevProps: IRunCommandDropdownProps) {
@@ -390,30 +411,41 @@ export class RunCommandDropdown extends React.Component<
     const title = __DARWIN__ ? 'Run Command' : 'Run command'
 
     return (
-      <div className="run-command-dropdown" ref={this.rootRef}>
-        <ToolbarDropdown
-          className={classNames('run-command-button', {
-            running: running !== undefined,
-          })}
-          icon={running !== undefined ? octicons.sync : octicons.terminal}
-          iconClassName={running !== undefined ? 'spin' : undefined}
-          title={title}
-          description={
-            running !== undefined ? 'Running…' : `In ${this.folderName}`
-          }
-          tooltip={
-            isOpen
-              ? undefined
-              : `Run a command in ${this.props.repository.path}`
-          }
-          onDropdownStateChanged={this.props.onDropDownStateChanged}
-          dropdownContentRenderer={this.renderFoldout}
-          dropdownState={isOpen ? 'open' : 'closed'}
-          showDisclosureArrow={true}
-          enableFocusTrap={enableFocusTrap}
-          foldoutStyleOverrides={this.getFoldoutStyle()}
-        />
-      </div>
+      <Resizable
+        width={this.state.width}
+        minimumWidth={runCommandButtonWidth.minimum}
+        maximumWidth={runCommandButtonWidth.maximum}
+        onResize={this.onResize}
+        onReset={this.onResetWidth}
+        description="Run command button"
+        id="run-command-button-resizable"
+        resizesNeighbor={true}
+      >
+        <div className="run-command-dropdown" ref={this.rootRef}>
+          <ToolbarDropdown
+            className={classNames('run-command-button', {
+              running: running !== undefined,
+            })}
+            icon={running !== undefined ? octicons.sync : octicons.terminal}
+            iconClassName={running !== undefined ? 'spin' : undefined}
+            title={title}
+            description={
+              running !== undefined ? 'Running…' : `In ${this.folderName}`
+            }
+            tooltip={
+              isOpen
+                ? undefined
+                : `Run a command in ${this.props.repository.path}`
+            }
+            onDropdownStateChanged={this.props.onDropDownStateChanged}
+            dropdownContentRenderer={this.renderFoldout}
+            dropdownState={isOpen ? 'open' : 'closed'}
+            showDisclosureArrow={true}
+            enableFocusTrap={enableFocusTrap}
+            foldoutStyleOverrides={this.getFoldoutStyle()}
+          />
+        </div>
+      </Resizable>
     )
   }
 }

@@ -422,6 +422,7 @@ export class PushPullButton extends React.Component<
           maximumWidth={this.props.pushPullButtonWidth.max}
           minimumWidth={this.props.pushPullButtonWidth.min}
           description="Push pull button"
+          resizesNeighbor={true}
         >
           {this.renderButton()}
           <span id="push-pull-button-state">

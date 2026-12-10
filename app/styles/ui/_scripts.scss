@@ -408,8 +408,10 @@
   display: contents;
 }
 
+// Fills its resize wrapper, which holds the width the user dragged to
 #desktop-app-toolbar .toolbar-dropdown.run-command-button {
-  width: 200px;
+  flex-grow: 1;
+  width: 100%;
 }
 
 .run-command-foldout {

@@ -1,5 +1,10 @@
 import { Repository } from '../../models/repository'
-import { getObject, setObject } from '../local-storage'
+import {
+  getObject,
+  getStringArray,
+  setObject,
+  setStringArray,
+} from '../local-storage'
 
 /** How the "Other branches" group in the branch list is ordered. */
 export type BranchSortOrder = 'name' | 'date'
@@ -48,4 +53,28 @@ export function togglePinnedBranch(
   }
   setPinnedBranches(repository, pinned)
   return pinned
+}
+
+const collapsedBranchGroupsKey = 'branch-list-collapsed-groups'
+
+/**
+ * The sections of the branch list the user collapsed, such as "other". The
+ * same sections stay collapsed in every repository.
+ */
+export function getCollapsedBranchGroups(): ReadonlySet<string> {
+  return new Set(getStringArray(collapsedBranchGroupsKey))
+}
+
+/** Collapses or expands a section of the branch list, and returns them all */
+export function toggleCollapsedBranchGroup(
+  identifier: string
+): ReadonlySet<string> {
+  const collapsed = new Set(getCollapsedBranchGroups())
+  if (collapsed.has(identifier)) {
+    collapsed.delete(identifier)
+  } else {
+    collapsed.add(identifier)
+  }
+  setStringArray(collapsedBranchGroupsKey, [...collapsed])
+  return collapsed
 }

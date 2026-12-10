@@ -1,6 +1,7 @@
-// The same width as the other toolbar buttons
+// Fills its resize wrapper, which holds the width the user dragged to
 #desktop-app-toolbar .toolbar-button.claude-code-button {
-  width: 230px;
+  flex-grow: 1;
+  width: 100%;
 }
 
 // The repository view, with the Claude Code panel to its right
